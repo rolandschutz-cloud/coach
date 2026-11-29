@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<!-- Fix v2 (22/11, PWA installable — retour Roland point 4) : voir manifest.json et
+     service-worker.js (même dossier). L'enregistrement du service worker est répété sur les
+     3 pages pour que la mise en cache démarre quelle que soit la page ouverte en premier. -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#3a6ea5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Sudoku Coach">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Capture de grille Sudoku</title>
+<style>
+  /* ═══════════════════════════════════════════════════════════════════════
+     Mise en page pensée mobile d'abord (téléphone/tablette) — 3 écrans que
+     l'on montre/cache (pas de navigateur multi-pages), correspondant au mode
+     opératoire acté le 17/09 :
+       écran 1 = étape 1 (photo)
+       écran 2 = étape 2 (positionnement des coins)
+       écran 3 = étapes 3+4+5 (résultat + correction + validation), réunies
+       sur UN SEUL écran — délibéré, voir décision du 17/09 : "les écrans
+       intermédiaires me semblent inutiles pour le joueur". Pas d'écran de
+       chargement séparé entre les coins et le résultat : l'analyse est
+       synchrone et rapide, on affiche directement le résultat.
+     ═══════════════════════════════════════════════════════════════════════ */
+  :root{ --bleu:#3a6ea5; --gris:#888; --fond:#F7F5F0; --texte:#222; }
+  *{box-sizing:border-box;}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;background:var(--fond);color:var(--texte);margin:0;padding:14px;max-width:480px;margin-left:auto;margin-right:auto;}
+  h1{font-size:17px;margin:0 0 2px;}
+  .etape{font-size:12px;color:var(--gris);margin:0 0 14px;letter-spacing:.02em;}
+  .screen{display:none;}
+  .screen.active{display:block;}
+  .panel{background:#fff;border:1px solid #ddd;border-radius:10px;padding:14px;margin-bottom:12px;}
+  p.hint{color:#666;font-size:13px;line-height:1.4;margin:6px 0 12px;}
+  button{background:var(--bleu);color:#fff;border:none;border-radius:8px;padding:11px 16px;font-size:15px;cursor:pointer;margin:4px 6px 4px 0;touch-action:manipulation;}
+  button.secondary{background:#888;}
+  button.danger{background:#b3443c;}
+  button:disabled{background:#c6c6c6;cursor:default;}
+  input[type=file]{font-size:14px;}
+  #srcCanvas{display:block;max-width:100%;border:1px solid #ccc;border-radius:6px;margin:10px 0;cursor:crosshair;touch-action:none;background:#eee;}
+  #miniWarp{display:block;border:1px solid #ccc;border-radius:6px;margin:0 auto 10px;max-width:180px;}
+  /* Fix (repris du prototype, 10/09) : width:fit-content pour que le fond
+     sombre de la grille n'excède pas les 9 colonnes réelles. */
+  #grid{display:grid;grid-template-columns:repeat(9,34px);grid-template-rows:repeat(9,34px);gap:1px;background:#333;border:2px solid #333;width:fit-content;margin:0 auto;}
+  #grid div.cell{background:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:600;position:relative;cursor:pointer;}
+  #grid div.cell.empty{color:#ccc;font-weight:400;}
+  #grid div.cell.low{background:#ffe1b3;}
+  #grid div.cell.mid{background:#fff6cc;}
+  #grid div.cell.corrigee{background:#e3f3e1;}
+  #grid div.cell.selectionnee{outline:2px solid var(--bleu);outline-offset:-2px;}
+  #grid div.cell:nth-child(3n){border-right:2px solid #333;}
+  #grid div.cell:nth-child(9n){border-right:none;}
+  #grid div.cell.blk-bottom{border-bottom:2px solid #333;}
+  .legend{font-size:11px;color:#555;margin:10px 0;}
+  .legend span{display:inline-block;width:11px;height:11px;margin-right:4px;vertical-align:middle;border:1px solid #999;}
+  /* ─ Barre de correction compacte (voir échange du 23/09 — reprend le
+     principe de #inp-pad/.ikey de v47 : une case sélectionnée par tap, puis
+     UNE seule ligne de touches toujours visible, plutôt qu'un panneau qui
+     s'ouvre sous la grille et oblige à défiler sur petit écran type iPhone). ─ */
+  #pad{display:flex;align-items:center;justify-content:center;gap:4px;margin:10px auto 0;max-width:360px;}
+  .padkey{flex:1;height:38px;max-width:38px;padding:0;margin:0;border-radius:8px;
+    background:#fff;color:#333;border:1px solid #bbb;font-size:16px;font-weight:600;
+    display:flex;align-items:center;justify-content:center;}
+  .padkey.del{color:#b3443c;border-color:#e0b3ae;font-size:18px;}
+  /* Candidat OCR mis en valeur DANS la barre plutôt que dans une rangée à
+     part — même touche, juste un liseré/fond distinct (voir décision du
+     23/09 : ça reste un simple repère, le joueur choisit toujours lui-même). */
+  .padkey.candidat{border-color:var(--bleu);background:#eaf1f8;color:var(--bleu);}
+  #statutCase{font-size:12px;color:#777;text-align:center;margin:8px 0 0;min-height:16px;}
+  textarea{width:100%;font-size:14px;padding:8px;border:1px solid #ccc;border-radius:6px;font-family:inherit;resize:vertical;}
+  #compteurNote{font-size:11px;color:#999;text-align:right;}
+  #compteurNote.long{color:#b3443c;}
+  .message{border-radius:8px;padding:10px 12px;font-size:14px;margin-top:12px;}
+  .message.erreur{background:#fdeceb;color:#8a2c24;border:1px solid #f3c4bf;}
+  .message.succes{background:#e9f5e8;color:#2c5e28;border:1px solid #bfe0bc;}
+  small.aide{color:#888;display:block;margin-top:6px;}
+</style>
+</head>
+<body>
+
+<h1>Capture de grille Sudoku</h1>
+<!-- Fix v2 (22/11, retour Roland) : lien retour vers le coach manquant — on ne pouvait
+     quitter capture.html qu'en allant jusqu'au bout d'une capture ou en passant par la
+     bibliothèque. Même intention que le lien "← Accueil du coach" de bibliotheque.html. -->
+<div style="margin:0 0 12px;">
+  <a href="coach.html" style="color:var(--bleu);font-size:13px;text-decoration:none;">← Accueil du coach</a>
+  &nbsp;·&nbsp;
+  <a href="bibliotheque.html" style="color:var(--bleu);font-size:13px;text-decoration:none;">📚 Bibliothèque des grilles</a>
+</div>
+
+<!-- ═══ ÉCRAN 1 — Étape 1 : photo (appareil photo ou photothèque) ═══ -->
+<div class="screen active" id="screen-1">
+  <p class="etape">Étape 1 sur 3 — photo</p>
+  <div class="panel">
+    <p class="hint">
+      Prenez la grille en photo, ou choisissez une capture d'écran / une photo déjà existante.
+      <br><br>
+      <strong>Astuce :</strong> cadrez au plus près de la grille — évitez les grilles trop
+      petites dans l'image (façon « timbre-poste ») : plus la grille occupe de place dans la
+      photo, meilleure sera la reconnaissance.
+    </p>
+    <input type="file" id="fileInput" accept="image/*" capture="environment">
+  </div>
+</div>
+
+<!-- ═══ ÉCRAN 2 — Étape 2 : positionnement des 4 coins ═══ -->
+<div class="screen" id="screen-2">
+  <p class="etape">Étape 2 sur 3 — coins de la grille</p>
+  <div class="panel">
+    <p class="hint">Faites glisser les 4 points rouges sur les <strong>coins extérieurs</strong> de la grille (ordre libre).</p>
+    <canvas id="srcCanvas" width="500" height="500"></canvas>
+    <button id="btnAnalyser">Analyser</button>
+    <button id="btnReinitCoins" class="secondary">Réinitialiser les coins</button>
+    <button id="btnChangerPhoto" class="secondary">Changer de photo</button>
+  </div>
+</div>
+
+<!-- ═══ ÉCRAN 3 — Étapes 3+4+5 réunies : résultat, correction, validation ═══ -->
+<div class="screen" id="screen-3">
+  <p class="etape">Étape 3 sur 3 — vérification &amp; validation</p>
+  <div class="panel">
+    <canvas id="miniWarp" width="360" height="360"></canvas>
+    <p class="hint" style="text-align:center;margin-top:0;">Touchez une case pour la corriger si besoin.</p>
+    <div id="grid"></div>
+    <div id="pad"></div>
+    <div id="statutCase">Touchez une case, puis un chiffre.</div>
+    <div class="legend">
+      <span style="background:#fff6cc"></span> confiance moyenne
+      <span style="background:#ffe1b3"></span> confiance faible — à vérifier
+      <span style="background:#e3f3e1"></span> corrigée manuellement
+    </div>
+
+    <div style="margin-top:14px;">
+      <label for="noteJoueur" style="font-size:13px;color:#555;">Origine de la grille (facultatif) :</label>
+      <textarea id="noteJoueur" rows="2" placeholder="ex. Le Monde - 15/09/26 - niveau facile"></textarea>
+      <div id="compteurNote">0 caractère</div>
+    </div>
+
+    <div id="zoneMessage"></div>
+
+    <div style="margin-top:14px;">
+      <button id="btnValider">Valider la grille</button>
+      <button id="btnAbandonner" class="secondary">Abandonner cette grille</button>
+    </div>
+    <div id="zoneApresValidation" style="display:none;margin-top:8px;">
+      <!-- Fix v2 (22/11, intégration coach) : id posé par btnValider juste après l'écriture en
+           base (voir plus bas) — permet d'ouvrir DIRECTEMENT cette grille dans le coach sans
+           repasser par la bibliothèque. -->
+      <button id="btnOuvrirCoach">Ouvrir dans le coach →</button>
+      <button id="btnNouvelleCapture" class="secondary">Capturer une autre grille</button>
+    </div>
+  </div>
+</div>
+
+<!-- Fix v14 (23/11, retour Roland — voir le commentaire détaillé dans coach.html) : plus de
+     paramètre ?v=N sur ces 3 scripts — redondant et nuisible avec le service worker
+     (caches.match() exact par défaut pour un script ne retrouvait jamais l'entrée précachée
+     sans paramètre, forçant un aller au réseau à chaque chargement). CACHE_VERSION
+     (service-worker.js) gère déjà entièrement l'invalidation. -->
+<script src="templates.js"></script>
+<script src="ocr_engine.js"></script>
+<script src="grilles_db.js"></script>
+<script>
+'use strict';
+
+// ─────────────────────────────────────────────────────────────────────────
+// État de la capture en cours. Remis à zéro à chaque nouvelle capture
+// (bouton "Capturer une autre grille" / "Changer de photo" / "Abandonner").
+// L'image source n'est JAMAIS écrite en base — elle ne vit qu'en mémoire, le
+// temps de cette capture (voir schema_grille.jsonc : "Aucune image source
+// conservée").
+// ─────────────────────────────────────────────────────────────────────────
+let img = null;
+let imgObjectUrl = null;
+let corners = null;
+const WARP_SIZE = 360;
+
+let grilleCourante = null;      // 9x9 valeurs entières (0 = vide), modifiable par le joueur
+let confianceCourante = null;   // 9x9 marge OCR ou null (vide / saisie manuelle)
+let corrigeeCourante = null;    // 9x9 booléens — case touchée par le joueur en étape 3
+let rankedParCase = null;       // 9x9 — candidats OCR classés (uniquement pour les cases non vides à l'origine)
+let caseSelectionnee = null;    // {r, c} ou null — case actuellement ouverte dans le panneau de correction
+// Fix v2 (22/11, intégration coach) : id de la grille tout juste écrite en base sur cet écran 3,
+// ou null avant toute validation / après reinitialiserCapture() — consommé par btnOuvrirCoach.
+let idDerniereGrilleValidee = null;
+
+const srcCanvas = document.getElementById('srcCanvas');
+const sctx = srcCanvas.getContext('2d');
+
+// ═══════════════════════════════════════════════════════════════════════
+// Navigation entre les 3 écrans
+// ═══════════════════════════════════════════════════════════════════════
+function afficherEcran(n) {
+  document.querySelectorAll('.screen').forEach(el => el.classList.remove('active'));
+  document.getElementById('screen-' + n).classList.add('active');
+}
+
+function reinitialiserCapture() {
+  if (imgObjectUrl) { URL.revokeObjectURL(imgObjectUrl); imgObjectUrl = null; }
+  img = null; corners = null;
+  grilleCourante = confianceCourante = corrigeeCourante = rankedParCase = null;
+  caseSelectionnee = null;
+  idDerniereGrilleValidee = null;
+  document.getElementById('fileInput').value = '';
+  document.getElementById('noteJoueur').value = '';
+  document.getElementById('compteurNote').textContent = '0 caractère';
+  document.getElementById('compteurNote').className = '';
+  document.getElementById('zoneMessage').innerHTML = '';
+  document.getElementById('zoneApresValidation').style.display = 'none';
+  document.getElementById('btnValider').disabled = false;
+  document.getElementById('btnAbandonner').disabled = false;
+  mettreAJourStatutCase();
+  afficherEcran(1);
+}
+
+// La barre de correction est construite une seule fois — son contenu ne
+// change jamais, seule la mise en valeur des candidats change (voir
+// mettreAJourStatutCase()).
+construirePad();
+
+// ═══════════════════════════════════════════════════════════════════════
+// ÉCRAN 1 → ÉCRAN 2 : chargement de la photo puis passage automatique au
+// positionnement des coins (pas de bouton "suivant" séparé — le choix du
+// fichier suffit à avancer).
+// ═══════════════════════════════════════════════════════════════════════
+document.getElementById('fileInput').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (imgObjectUrl) URL.revokeObjectURL(imgObjectUrl);
+  imgObjectUrl = URL.createObjectURL(file);
+  const im = new Image();
+  im.onload = () => {
+    img = im;
+    const maxDim = 700;
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    srcCanvas.width = Math.round(img.width * scale);
+    srcCanvas.height = Math.round(img.height * scale);
+    resetCorners();
+    dessinerSrc();
+    afficherEcran(2);
+  };
+  im.src = imgObjectUrl;
+});
+
+document.getElementById('btnChangerPhoto').addEventListener('click', reinitialiserCapture);
+
+// ─ Positionnement des coins : mécanique reprise telle quelle du prototype
+// (prototype.html, éprouvée sur les tests du 15-17/09) ─
+function resetCorners() {
+  const m = 0.08;
+  const w = srcCanvas.width, h = srcCanvas.height;
+  corners = [
+    [w * m, h * m], [w * (1 - m), h * m],
+    [w * (1 - m), h * (1 - m)], [w * m, h * (1 - m)],
+  ];
+}
+document.getElementById('btnReinitCoins').addEventListener('click', () => { resetCorners(); dessinerSrc(); });
+
+function dessinerSrc() {
+  sctx.clearRect(0, 0, srcCanvas.width, srcCanvas.height);
+  if (img) sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
+  if (!corners) return;
+  sctx.strokeStyle = '#e63946'; sctx.lineWidth = 2;
+  sctx.beginPath();
+  corners.forEach(([x, y], i) => i === 0 ? sctx.moveTo(x, y) : sctx.lineTo(x, y));
+  sctx.closePath(); sctx.stroke();
+  corners.forEach(([x, y]) => {
+    sctx.fillStyle = '#e63946';
+    sctx.beginPath(); sctx.arc(x, y, 9, 0, Math.PI * 2); sctx.fill();
+  });
+}
+
+let dragIdx = -1;
+function posFromEvent(e) {
+  const rect = srcCanvas.getBoundingClientRect();
+  const cx = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+  const cy = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+  return [cx * (srcCanvas.width / rect.width), cy * (srcCanvas.height / rect.height)];
+}
+function startDrag(e) {
+  if (!corners) return;
+  const [x, y] = posFromEvent(e);
+  let best = -1, bestD = 900; // rayon de capture un peu plus large qu'au prototype (doigt vs souris)
+  corners.forEach(([cx, cy], i) => {
+    const d = (cx - x) ** 2 + (cy - y) ** 2;
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  dragIdx = best;
+}
+function moveDrag(e) {
+  if (dragIdx < 0) return;
+  e.preventDefault();
+  const [x, y] = posFromEvent(e);
+  corners[dragIdx] = [x, y];
+  dessinerSrc();
+}
+function endDrag() { dragIdx = -1; }
+srcCanvas.addEventListener('mousedown', startDrag);
+srcCanvas.addEventListener('mousemove', moveDrag);
+window.addEventListener('mouseup', endDrag);
+srcCanvas.addEventListener('touchstart', startDrag);
+srcCanvas.addEventListener('touchmove', moveDrag, { passive: false });
+window.addEventListener('touchend', endDrag);
+
+function orderCorners(pts) {
+  const withSum = pts.map(p => ({ p, s: p[0] + p[1], d: p[0] - p[1] }));
+  const tl = withSum.reduce((a, b) => a.s < b.s ? a : b).p;
+  const br = withSum.reduce((a, b) => a.s > b.s ? a : b).p;
+  const tr = withSum.reduce((a, b) => a.d > b.d ? a : b).p;
+  const bl = withSum.reduce((a, b) => a.d < b.d ? a : b).p;
+  return [tl, tr, br, bl];
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// ÉCRAN 2 → ÉCRAN 3 : lance l'OCR (redressement + reconnaissance), construit
+// la grille modifiable, affiche directement le résultat — pas d'écran
+// intermédiaire de chargement (voir décision du 17/09).
+// ═══════════════════════════════════════════════════════════════════════
+document.getElementById('btnAnalyser').addEventListener('click', () => {
+  if (!img || !corners) return;
+  const scaleX = img.width / srcCanvas.width, scaleY = img.height / srcCanvas.height;
+  const ordered = orderCorners(corners).map(([x, y]) => [x * scaleX, y * scaleY]);
+
+  const full = document.createElement('canvas');
+  full.width = img.width; full.height = img.height;
+  full.getContext('2d').drawImage(img, 0, 0);
+  const srcImageData = full.getContext('2d').getImageData(0, 0, img.width, img.height);
+
+  const warped = ocrWarpPerspective(srcImageData, ordered, WARP_SIZE);
+  const miniWarp = document.getElementById('miniWarp');
+  miniWarp.width = WARP_SIZE; miniWarp.height = WARP_SIZE;
+  miniWarp.getContext('2d').putImageData(warped, 0, 0);
+
+  const result = ocrRecognizeGrid(warped, OCR_TEMPLATES, OCR_TEMPLATE_SIZE);
+  construireGrilleDepuisResultat(result);
+  afficherEcran(3);
+  renderGrid3();
+});
+
+function construireGrilleDepuisResultat(result) {
+  grilleCourante = Array.from({ length: 9 }, () => Array(9).fill(0));
+  confianceCourante = Array.from({ length: 9 }, () => Array(9).fill(null));
+  corrigeeCourante = Array.from({ length: 9 }, () => Array(9).fill(false));
+  rankedParCase = Array.from({ length: 9 }, () => Array(9).fill(null));
+  result.results.forEach(cell => {
+    grilleCourante[cell.r][cell.c] = cell.empty ? 0 : cell.digit;
+    confianceCourante[cell.r][cell.c] = cell.empty ? null : cell.margin;
+    if (!cell.empty) rankedParCase[cell.r][cell.c] = cell.ranked;
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// ÉCRAN 3 — Affichage de la grille + correction (étapes 3 et 4 du mode
+// opératoire).
+// ═══════════════════════════════════════════════════════════════════════
+function renderGrid3() {
+  const gridEl = document.getElementById('grid');
+  gridEl.innerHTML = '';
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const div = document.createElement('div');
+      div.className = 'cell';
+      if ((r + 1) % 3 === 0 && r !== 8) div.className += ' blk-bottom';
+      const v = grilleCourante[r][c];
+      const marge = confianceCourante[r][c];
+      const corrigee = corrigeeCourante[r][c];
+      if (v === 0) { div.className += ' empty'; div.textContent = '·'; }
+      else div.textContent = v;
+      if (corrigee) div.className += ' corrigee';
+      else if (v !== 0 && marge !== null) {
+        if (marge < 0.08) div.className += ' low';
+        else if (marge < 0.18) div.className += ' mid';
+      }
+      if (caseSelectionnee && caseSelectionnee.r === r && caseSelectionnee.c === c) div.className += ' selectionnee';
+      div.addEventListener('click', () => selectionnerCase(r, c));
+      gridEl.appendChild(div);
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Barre de correction compacte (voir échange du 23/09). Principe repris de
+// la saisie manuelle de v47 (#inp-pad/.ikey) : la barre de 10 touches (1-9 +
+// effacer) est construite UNE SEULE FOIS au chargement et reste toujours
+// visible juste sous la grille — plus de panneau qui s'ouvre et qu'il faut
+// faire défiler pour atteindre sur un petit écran. On sélectionne une case
+// en la touchant (comme avant), puis on tape directement un chiffre dans la
+// barre ; la case sélectionnée se voit par son contour bleu sur la grille et
+// par le texte de #statutCase.
+//
+// Les candidats OCR ne sont plus une rangée à part : la ou les touches
+// correspondantes sont simplement mises en valeur (classe "candidat") dans
+// CETTE MÊME barre — même principe qu'avant (repère en plus du clavier
+// complet, jamais à sa place, voir décision du 18/09), juste plus compact.
+// ─────────────────────────────────────────────────────────────────────────
+function construirePad() {
+  const pad = document.getElementById('pad');
+  pad.innerHTML = '';
+  for (let d = 1; d <= 9; d++) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'padkey'; b.textContent = d; b.dataset.valeur = d;
+    b.addEventListener('click', () => appliquerValeur(d));
+    pad.appendChild(b);
+  }
+  const del = document.createElement('button');
+  del.type = 'button'; del.className = 'padkey del'; del.textContent = '⌫'; del.title = 'Vide'; del.dataset.valeur = 0;
+  del.addEventListener('click', () => appliquerValeur(0));
+  pad.appendChild(del);
+}
+
+function selectionnerCase(r, c) {
+  caseSelectionnee = { r, c };
+  renderGrid3();
+  mettreAJourStatutCase();
+}
+
+function appliquerValeur(valeur) {
+  if (!caseSelectionnee) return; // aucune case sélectionnée — la touche ne fait rien
+  const { r, c } = caseSelectionnee;
+  grilleCourante[r][c] = valeur;
+  confianceCourante[r][c] = null; // ce n'est plus un score OCR brut — voir schema_grille.jsonc
+  corrigeeCourante[r][c] = true;
+  renderGrid3();
+  mettreAJourStatutCase();
+}
+
+function mettreAJourStatutCase() {
+  const statut = document.getElementById('statutCase');
+  document.querySelectorAll('.padkey').forEach(b => b.classList.remove('candidat'));
+
+  if (!caseSelectionnee) {
+    statut.textContent = 'Touchez une case, puis un chiffre.';
+    return;
+  }
+  const { r, c } = caseSelectionnee;
+  const v = grilleCourante[r][c];
+  const corrigee = corrigeeCourante[r][c];
+  const marge = confianceCourante[r][c];
+  let etat;
+  if (v === 0) etat = 'case vide';
+  else if (corrigee) etat = `${v} (saisie manuelle)`;
+  else etat = `${v} (marge OCR ${(marge * 100).toFixed(0)}%)`;
+  statut.textContent = `L${r + 1}C${c + 1} : ${etat} — touchez un chiffre pour corriger.`;
+
+  // Met en valeur, dans la barre, les 2 chiffres que l'OCR hésitait entre —
+  // seulement si l'écart était significatif (plus d'un candidat plausible).
+  const ranked = rankedParCase[r][c];
+  if (ranked && ranked.length > 1) {
+    ranked.slice(0, 2).forEach(rk => {
+      const btn = document.querySelector(`.padkey[data-valeur="${rk.digit}"]`);
+      if (btn) btn.classList.add('candidat');
+    });
+  }
+}
+
+// ─ Compteur discret sur le mot libre (repère indicatif ~100-120 caractères,
+// PAS une limite imposée — voir décision du 18/09) ─
+document.getElementById('noteJoueur').addEventListener('input', (e) => {
+  const n = e.target.value.length;
+  const compteur = document.getElementById('compteurNote');
+  compteur.textContent = n + ' caractère' + (n > 1 ? 's' : '');
+  compteur.className = n > 120 ? 'long' : '';
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// Génération d'un identifiant (voir échange du 23/09 — bug corrigé). Sur un
+// contexte servi en http:// via une adresse IP locale (ex. le Mac de Roland
+// servant de serveur pour les tests iPad/iPhone, voir échange du 19-21/09),
+// Safari refuse crypto.randomUUID() : cette méthode n'est disponible que
+// dans un "contexte sécurisé" (https://, ou http://localhost). L'appel
+// plantait alors silencieusement AVANT ajouterGrille(), et comme ce plantage
+// se produisait hors du bloc try/catch (qui n'entourait que l'écriture en
+// base), le clic sur "Valider" ne provoquait effectivement plus rien de
+// visible — c'est le bug remonté le 23/09.
+//
+// On retombe ici sur crypto.getRandomValues(), qui lui reste disponible
+// même en contexte non sécurisé, pour fabriquer un UUID v4 tout aussi
+// aléatoire/fiable comme identifiant stable (voir schema_grille.jsonc).
+function genererUUID() {
+  if (window.crypto && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  if (window.crypto && typeof crypto.getRandomValues === 'function') {
+    const octets = crypto.getRandomValues(new Uint8Array(16));
+    octets[6] = (octets[6] & 0x0f) | 0x40; // version 4
+    octets[8] = (octets[8] & 0x3f) | 0x80; // variante
+    const hex = [...octets].map(o => o.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  // Dernier repli, très improbable (ni randomUUID ni getRandomValues) — pas
+  // cryptographiquement sûr, mais toujours mieux qu'un plantage.
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
+    const r = Math.random() * 16 | 0;
+    return (ch === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// ÉTAPE 5 — Validation. Ne bloque QUE cette tentative de capture en cas
+// d'échec (voir décision du 19/09) : le joueur corrige et revalide, ou
+// abandonne cette grille et repart de l'étape 1 — aucune grille incohérente
+// n'est jamais écrite en base.
+//
+// Fix du 23/09 : TOUT le corps de la fonction est maintenant dans le
+// try/catch (pas seulement l'appel à ajouterGrille) — une erreur inattendue,
+// quelle qu'en soit la cause, affiche désormais toujours un message au lieu
+// de laisser le bouton "sans effet" en silence.
+// ═══════════════════════════════════════════════════════════════════════
+document.getElementById('btnValider').addEventListener('click', async () => {
+  const zoneMessage = document.getElementById('zoneMessage');
+  zoneMessage.innerHTML = '';
+
+  try {
+    const controle = grilleEstCoherente(grilleCourante);
+    if (!controle.ok) {
+      zoneMessage.innerHTML = `<div class="message erreur">${controle.raison} — corrigez la ou les cases en cause puis validez à nouveau.</div>`;
+      return;
+    }
+
+    const difficulte = evaluerDifficulte(grilleCourante);
+    const maintenant = new Date().toISOString();
+    const enregistrement = {
+      id: genererUUID(),
+      dateCapture: maintenant,
+      derniereModification: maintenant,
+      note: document.getElementById('noteJoueur').value.trim(),
+      valeursSources: grilleCourante.map(ligne => [...ligne]),
+      confianceOCR: confianceCourante.map(ligne => [...ligne]),
+      difficulte,
+      statut: 'nonResolu',
+      // Fix v2 (22/11, reprise fidèle — voir schema_grille.jsonc) : etatCoach remplace
+      // valeursJoueur. null = grille jamais ouverte dans le coach, comportement inchangé
+      // pour une capture qui vient d'être validée.
+      etatCoach: null,
+      bilan: null,
+    };
+
+    await ajouterGrille(enregistrement);
+    // Fix v2 (intégration coach) : conservé pour le bouton "Ouvrir dans le coach" ci-dessous —
+    // remis à null par reinitialiserCapture() (voir plus haut) à chaque nouvelle capture.
+    idDerniereGrilleValidee = enregistrement.id;
+    zoneMessage.innerHTML = `<div class="message succes">Grille enregistrée — difficulté estimée : ${difficulte}.</div>`;
+    document.getElementById('btnValider').disabled = true;
+    document.getElementById('btnAbandonner').disabled = true;
+    document.getElementById('zoneApresValidation').style.display = 'block';
+  } catch (err) {
+    zoneMessage.innerHTML = `<div class="message erreur">Erreur inattendue : ${err.message}</div>`;
+  }
+});
+
+document.getElementById('btnAbandonner').addEventListener('click', reinitialiserCapture);
+document.getElementById('btnNouvelleCapture').addEventListener('click', reinitialiserCapture);
+// Fix v2 (intégration coach) : navigue vers coach.html?grille=<id> — coach.html doit être
+// servi depuis le MÊME dossier que cette page (voir l'en-tête de grilles_db.js).
+document.getElementById('btnOuvrirCoach').addEventListener('click', () => {
+  if (!idDerniereGrilleValidee) return;
+  location.href = 'coach.html?grille=' + encodeURIComponent(idDerniereGrilleValidee);
+});
+
+// Fix v2 (22/11, PWA — voir le commentaire dans coach.html).
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('service-worker.js').catch(() => {}); });
+}
+</script>
+</body>
+</html>

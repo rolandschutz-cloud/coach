@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<!-- Fix v2 (22/11, PWA installable — retour Roland point 4) : voir manifest.json et
+     service-worker.js (même dossier, voir le commentaire détaillé dans coach.html). -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#3a6ea5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Sudoku Coach">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Bibliothèque de grilles</title>
+<style>
+  /* ═══════════════════════════════════════════════════════════════════════
+     Bibliothèque : liste des grilles capturées + sélection de la "grille
+     active" + suppression + filtre par statut, ET gestion de la base
+     (export/import/vidage). Fix v2 (22/11, étape 3 — intégration coach) :
+     "Choisir cette grille" ouvre maintenant réellement coach.html?grille=<id>
+     en plus d'enregistrer grilleActiveId (auparavant : enregistrement seul,
+     pas de branchement réel avec le coach).
+     ═══════════════════════════════════════════════════════════════════════ */
+  :root{ --bleu:#3a6ea5; --gris:#888; --fond:#F7F5F0; --texte:#222; }
+  *{box-sizing:border-box;}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;background:var(--fond);color:var(--texte);margin:0;padding:14px;max-width:480px;margin-left:auto;margin-right:auto;}
+  h1{font-size:17px;margin:0 0 2px;}
+  .souligne{color:var(--gris);font-size:12px;margin:0 0 12px;}
+  .nav{margin:0 0 14px;}
+  .nav a{color:var(--bleu);font-size:13px;text-decoration:none;}
+  .nav a:hover{text-decoration:underline;}
+  .panel{background:#fff;border:1px solid #ddd;border-radius:10px;padding:14px;margin-bottom:12px;}
+  button{background:var(--bleu);color:#fff;border:none;border-radius:8px;padding:9px 14px;font-size:14px;cursor:pointer;margin:4px 6px 4px 0;touch-action:manipulation;}
+  button.secondary{background:#888;}
+  button.danger{background:#b3443c;}
+  button.filtre{background:#fff;color:#555;border:1px solid #ccc;padding:7px 12px;font-size:13px;}
+  button.filtre.actif{background:var(--bleu);color:#fff;border-color:var(--bleu);}
+  button:disabled{background:#c6c6c6;cursor:default;}
+
+  .filtres{margin-bottom:10px;}
+
+  .carte{border:1px solid #ddd;border-radius:8px;padding:10px 12px;margin-bottom:8px;background:#fdfdfb;}
+  .carte.active{border-color:var(--bleu);background:#eef4fa;}
+  .carte .note{font-size:14px;font-weight:600;margin-bottom:2px;}
+  .carte .note.vide{font-weight:400;color:#999;font-style:italic;}
+  .carte .infos{font-size:12px;color:#666;margin-bottom:8px;}
+  .badge{display:inline-block;border-radius:5px;padding:2px 7px;font-size:11px;font-weight:600;margin-right:4px;}
+  .badge.statut-nonResolu{background:#eee;color:#555;}
+  .badge.statut-enCours{background:#dde9f5;color:#2c5580;}
+  .badge.statut-resolu{background:#dcefdc;color:#2c5e28;}
+  .badge.diff-Facile{background:#e3f3e1;color:#2c5e28;}
+  .badge.diff-Moyen{background:#fff6cc;color:#7a6216;}
+  .badge.diff-Difficile{background:#ffe1b3;color:#8a5410;}
+  .badge.diff-Expert{background:#fdeceb;color:#8a2c24;}
+  .badge.etoile{background:var(--bleu);color:#fff;}
+  .carte .actions button{padding:7px 11px;font-size:13px;}
+
+  .vide-liste{color:#888;font-size:13px;text-align:center;padding:20px 0;}
+
+  textarea{width:100%;font-size:13px;padding:8px;border:1px solid #ccc;border-radius:6px;font-family:inherit;resize:vertical;}
+  .message{border-radius:8px;padding:10px 12px;font-size:13px;margin-top:10px;white-space:pre-line;}
+  .message.erreur{background:#fdeceb;color:#8a2c24;border:1px solid #f3c4bf;}
+  .message.succes{background:#e9f5e8;color:#2c5e28;border:1px solid #bfe0bc;}
+  .message.info{background:#eef4fa;color:#2c5580;border:1px solid #cdd8e3;}
+  small.aide{color:#888;display:block;margin-top:4px;}
+</style>
+</head>
+<body>
+
+<h1>Bibliothèque de grilles</h1>
+<p class="souligne">Grilles capturées et enregistrées sur cet appareil.</p>
+<div class="nav"><a href="coach.html">← Accueil du coach</a> &nbsp;·&nbsp; <a href="capture.html">+ Nouvelle capture</a></div>
+
+<div class="panel">
+  <div class="filtres">
+    <button type="button" class="filtre actif" data-statut="">Toutes</button>
+    <button type="button" class="filtre" data-statut="nonResolu">À faire</button>
+    <button type="button" class="filtre" data-statut="enCours">En cours</button>
+    <button type="button" class="filtre" data-statut="resolu">Résolues</button>
+  </div>
+  <div id="liste"></div>
+</div>
+
+<div class="panel">
+  <p style="font-size:13px;font-weight:600;margin:0 0 8px;">Gestion de la base</p>
+  <button type="button" id="btnExporter">Sauvegarder (exporter)</button>
+  <button type="button" id="btnImporter" class="secondary">Importer une sauvegarde</button>
+  <input type="file" id="fichierImport" accept="application/json,.json" style="display:none;">
+  <br>
+  <button type="button" id="btnVider" class="danger" style="margin-top:6px;">Vider la base (repartir de zéro)</button>
+  <small class="aide">« Vider » efface toutes les grilles de cet appareil — une sauvegarde est proposée automatiquement juste avant, systématiquement.</small>
+  <div id="zoneMessageBase"></div>
+</div>
+
+<!-- Fix v14 (23/11, retour Roland — voir le commentaire détaillé dans coach.html) : plus de
+     paramètre ?v=N — redondant et nuisible avec le service worker (caches.match() exact par
+     défaut pour un script ne retrouvait jamais l'entrée précachée sans paramètre). -->
+<script src="grilles_db.js"></script>
+<script>
+'use strict';
+
+let filtreStatut = ''; // '' = toutes, sinon 'nonResolu' | 'enCours' | 'resolu'
+
+function formatDate(iso) {
+  const d = new Date(iso);
+  const p = n => String(n).padStart(2, '0');
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+const LIBELLE_STATUT = { nonResolu: 'À faire', enCours: 'En cours', resolu: 'Résolue' };
+
+// ═══════════════════════════════════════════════════════════════════════
+// LISTE — se recharge depuis la base à chaque action (pas de mise à jour
+// optimiste locale : la base est la seule source de vérité, et la
+// bibliothèque n'est jamais assez grande — voir échange du 19/09 sur la
+// taille de la base — pour que ça coûte quoi que ce soit en performance).
+// ═══════════════════════════════════════════════════════════════════════
+async function rafraichirListe() {
+  const [grilles, parametres] = await Promise.all([
+    listerGrilles({ statut: filtreStatut || undefined }),
+    obtenirParametres(),
+  ]);
+  render(grilles, parametres.grilleActiveId);
+}
+
+function render(grilles, activeId) {
+  const liste = document.getElementById('liste');
+  liste.innerHTML = '';
+
+  if (grilles.length === 0) {
+    liste.innerHTML = '<p class="vide-liste">Aucune grille pour ce filtre.</p>';
+    return;
+  }
+
+  grilles.forEach(g => {
+    const carte = document.createElement('div');
+    carte.className = 'carte' + (g.id === activeId ? ' active' : '');
+
+    const note = g.note && g.note.trim() ? g.note.trim() : 'Sans note';
+    const noteClasse = g.note && g.note.trim() ? '' : ' vide';
+
+    // Fix v2 (22/11, intégration coach) : libellé contextuel selon le statut — "Reprendre" a du
+    // sens pour une grille déjà commencée, pas pour une grille jamais ouverte.
+    const libelleOuvrir = g.statut === 'nonResolu' ? 'Ouvrir dans le coach'
+      : g.statut === 'enCours' ? 'Reprendre'
+      : 'Revoir la grille résolue';
+
+    carte.innerHTML = `
+      <div class="note${noteClasse}">${escapeHtml(note)}</div>
+      <div class="infos">Capturée le ${formatDate(g.dateCapture)}</div>
+      <div>
+        ${g.id === activeId ? '<span class="badge etoile">★ Grille active</span>' : ''}
+        <span class="badge statut-${g.statut}">${LIBELLE_STATUT[g.statut] || g.statut}</span>
+        <span class="badge diff-${g.difficulte}">${g.difficulte}</span>
+      </div>
+      <div class="actions" style="margin-top:8px;">
+        <button type="button" class="btnChoisir">${libelleOuvrir}</button>
+        ${g.statut !== 'nonResolu' ? '<button type="button" class="secondary btnRejouer">🔄 Rejouer depuis zéro</button>' : ''}
+        <button type="button" class="secondary btnSupprimer">Supprimer</button>
+      </div>
+    `;
+    carte.querySelector('.btnChoisir').addEventListener('click', () => choisirGrille(g.id));
+    // Fix v3 (23/11, retour Roland) : disponible dès qu'une grille a une progression à
+    // perdre (en cours OU résolue) — relance la MÊME grille (mêmes valeursSources) depuis zéro,
+    // candidats/hypothèses/bilan précédents définitivement effacés (voir rejouerDepuisZero()).
+    const btnRejouer = carte.querySelector('.btnRejouer');
+    if (btnRejouer) btnRejouer.addEventListener('click', () => rejouerDepuisZero(g.id, note));
+    carte.querySelector('.btnSupprimer').addEventListener('click', () => supprimerAvecConfirmation(g.id, note));
+    liste.appendChild(carte);
+  });
+}
+
+// Échappement minimal — le mot libre est de la donnée joueur affichée dans
+// du HTML via innerHTML, on ne veut pas qu'un caractère '<' ou '&' cassse
+// l'affichage ou, pire, s'interprète comme du balisage.
+function escapeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+document.querySelectorAll('button.filtre').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('button.filtre').forEach(b => b.classList.remove('actif'));
+    btn.classList.add('actif');
+    filtreStatut = btn.dataset.statut;
+    rafraichirListe();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+// OUVERTURE DANS LE COACH (Fix v2, 22/11 — étape 3, branchement réel). On
+// enregistre grilleActiveId (utile pour la future synchro/pour retrouver "quelle
+// grille était ouverte" même hors de cet écran), PUIS on navigue vers
+// coach.html?grille=<id> — coach.html lit ce paramètre au chargement
+// (voir ouvrirDepuisBdd() dans coach.html) et restaure la grille (fraîche ou
+// reprise fidèle selon la présence de etatCoach, voir schema_grille.jsonc).
+// Suppose que coach.html est servi depuis le MÊME dossier que cette page.
+// ═══════════════════════════════════════════════════════════════════════
+async function choisirGrille(id) {
+  try {
+    await mettreAJourParametres({ grilleActiveId: id });
+    location.href = 'coach.html?grille=' + encodeURIComponent(id);
+  } catch (err) {
+    alert('Erreur : ' + err.message);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// REJOUER DEPUIS ZÉRO (Fix v3, 23/11 — retour Roland). Prévu de longue date dans le schéma
+// (voir schema_grille.jsonc, commentaire sur etatCoach : "remis à null... si le joueur choisit
+// explicitement de relancer cette grille depuis zéro"), jamais câblé sur un bouton jusqu'ici.
+// Relance la MÊME grille (mêmes valeursSources, même id — pas une copie) depuis son état vierge
+// d'origine : etatCoach et bilan repassent à null, statut repasse à 'nonResolu'. Candidats,
+// hypothèses, bilan précédents sont perdus — irréversible, d'où la confirmation explicite.
+// ═══════════════════════════════════════════════════════════════════════
+async function rejouerDepuisZero(id, note) {
+  const ok = confirm(`Relancer « ${note} » depuis une grille vierge ?\nLa progression et le bilan actuels seront définitivement perdus.`);
+  if (!ok) return;
+  try {
+    await mettreAJourGrille(id, { statut: 'nonResolu', etatCoach: null, bilan: null });
+    await mettreAJourParametres({ grilleActiveId: id });
+    location.href = 'coach.html?grille=' + encodeURIComponent(id);
+  } catch (err) {
+    alert('Erreur : ' + err.message);
+  }
+}
+
+async function supprimerAvecConfirmation(id, note) {
+  const ok = confirm(`Supprimer définitivement « ${note} » ?\nCette action est irréversible.`);
+  if (!ok) return;
+  try {
+    await supprimerGrille(id);
+    // Si la grille supprimée était la grille active, on nettoie le pointeur
+    // pour ne pas laisser grilleActiveId pointer vers un id qui n'existe
+    // plus (voir mettreAJourGrille : le coach s'attend à ce que
+    // obtenirGrille(grilleActiveId) renvoie toujours quelque chose de réel).
+    const parametres = await obtenirParametres();
+    if (parametres.grilleActiveId === id) {
+      await mettreAJourParametres({ grilleActiveId: null });
+    }
+    await rafraichirListe();
+  } catch (err) {
+    alert('Erreur : ' + err.message);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// GESTION DE LA BASE — export / import / vidage (voir échanges des 19-21/09).
+// Ces trois fonctions existaient déjà dans grilles_db.js ; c'est la première
+// fois qu'un écran leur donne un bouton.
+// ═══════════════════════════════════════════════════════════════════════
+function afficherMessageBase(type, texte) {
+  document.getElementById('zoneMessageBase').innerHTML = `<div class="message ${type}">${texte}</div>`;
+}
+
+document.getElementById('btnExporter').addEventListener('click', async () => {
+  try {
+    await exporterBase();
+    afficherMessageBase('succes', 'Sauvegarde envoyée / téléchargée.');
+  } catch (err) {
+    afficherMessageBase('erreur', "Erreur d'export : " + err.message);
+  }
+});
+
+document.getElementById('btnImporter').addEventListener('click', () => {
+  document.getElementById('fichierImport').click();
+});
+
+document.getElementById('fichierImport').addEventListener('change', async (e) => {
+  const fichier = e.target.files[0];
+  e.target.value = ''; // permet de réimporter le même fichier une seconde fois si besoin
+  if (!fichier) return;
+  try {
+    const texte = await fichier.text();
+    const rapport = await importerBase(texte);
+    afficherMessageBase('info',
+      `Import terminé — ${rapport.ajoutees} ajoutée(s), ${rapport.misesAJour} mise(s) à jour, ` +
+      `${rapport.ignoreesAnciennes} déjà à jour, ${rapport.ignoreesInvalides.length} ignorée(s) car invalide(s).`);
+    await rafraichirListe();
+  } catch (err) {
+    afficherMessageBase('erreur', "Erreur d'import : " + err.message);
+  }
+});
+
+document.getElementById('btnVider').addEventListener('click', async () => {
+  // Confirmation explicite AVANT d'appeler viderBase() (voir échange du
+  // 21/09 : viderBase() force elle-même un export juste avant de vider,
+  // mais c'est à l'écran appelant d'avertir le joueur que l'action reste
+  // irréversible sur cet appareil).
+  const ok = confirm(
+    'Cette action est IRRÉVERSIBLE : toutes les grilles de cet appareil vont être supprimées.\n\n' +
+    'Une sauvegarde va vous être proposée juste avant — assurez-vous de bien l\'enregistrer.\n\n' +
+    'Continuer ?'
+  );
+  if (!ok) return;
+  try {
+    await viderBase();
+    afficherMessageBase('succes', 'Base vidée. La sauvegarde précédente reste utilisable pour réimporter ces grilles plus tard.');
+    await rafraichirListe();
+  } catch (err) {
+    afficherMessageBase('erreur', 'Erreur : ' + err.message);
+  }
+});
+
+rafraichirListe();
+
+// Fix v2 (22/11, PWA — voir le commentaire dans coach.html).
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('service-worker.js').catch(() => {}); });
+}
+</script>
+</body>
+</html>
