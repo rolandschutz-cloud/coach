@@ -194,10 +194,10 @@ table#grid td.hascands{font-size:0;padding:0;vertical-align:top;}
 .cands span.ccoach{color:var(--amber);}
 #zone-toggle{-webkit-flex:0 0 42px;flex:0 0 42px;display:-webkit-flex;display:flex;
   -webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center;
-  gap:10px;border-top:1px solid var(--bord);background:var(--surf2);-webkit-flex-shrink:0;flex-shrink:0;}
+  gap:4px;padding:0 6px;border-top:1px solid var(--bord);background:var(--surf2);-webkit-flex-shrink:0;flex-shrink:0;}
 .mbtn{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;
-  gap:5px;padding:5px 16px;border-radius:20px;border:1px solid var(--bord);background:transparent;
-  color:var(--muted);font-size:13px;font-weight:500;font-family:var(--font);cursor:pointer;}
+  gap:4px;padding:6px 10px;border-radius:20px;border:1px solid var(--bord);background:transparent;
+  color:var(--muted);font-size:12.5px;font-weight:500;font-family:var(--font);cursor:pointer;white-space:nowrap;}
 .mbtn.active{background:var(--blue-l);border-color:var(--blue-m);color:var(--blue);font-weight:700;}
 .mbtn svg{width:13px;height:13px;stroke:currentColor;stroke-width:2;fill:none;}
 #zone-pad{-webkit-flex:0 0 52px;flex:0 0 52px;display:-webkit-flex;display:flex;
@@ -209,12 +209,10 @@ table#grid td.hascands{font-size:0;padding:0;vertical-align:top;}
   display:table-cell;text-align:center;vertical-align:middle;line-height:38px;}
 .pkey:active{background:var(--bord);}
 .pkey.del{background:transparent;border-color:transparent;color:var(--muted);font-size:22px;}
-#zone-actions{-webkit-flex:0 0 48px;flex:0 0 48px;display:-webkit-flex;display:flex;
-  -webkit-align-items:center;align-items:center;-webkit-justify-content:space-around;justify-content:space-around;
-  padding:0 10px;border-top:1px solid var(--bord);background:var(--surf2);-webkit-flex-shrink:0;flex-shrink:0;}
+/* Fix v19 : #zone-actions supprimé — ses 3 boutons vivent maintenant dans #zone-toggle. */
 .abtn{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;
-  gap:6px;padding:7px 14px;border-radius:20px;border:1px solid var(--bord);background:var(--surf);
-  color:var(--text);font-size:13px;font-weight:500;font-family:var(--font);cursor:pointer;
+  gap:4px;padding:6px 10px;border-radius:20px;border:1px solid var(--bord);background:var(--surf);
+  color:var(--text);font-size:12.5px;font-weight:500;font-family:var(--font);cursor:pointer;white-space:nowrap;
   -webkit-user-select:none;user-select:none;}
 .abtn:active{opacity:.7;}
 .abtn svg{width:15px;height:15px;stroke:currentColor;stroke-width:1.8;fill:none;}
@@ -289,6 +287,9 @@ table#grid td.hascands{font-size:0;padding:0;vertical-align:top;}
 .win-orient{width:100%;max-width:340px;padding:14px 16px;border-radius:14px;
   background:var(--amber-l);border:1px solid var(--amber-m);font-size:13px;color:var(--amber);
   line-height:1.55;font-weight:600;text-align:center;}
+#win-impression{width:100%;font-size:13px;padding:8px;border:1px solid var(--bord);border-radius:8px;font-family:var(--font);resize:vertical;margin-bottom:6px;}
+#btn-save-impression{padding:6px 14px;border-radius:16px;border:1px solid var(--blue-m);background:var(--blue-l);color:var(--blue);font-size:13px;font-weight:700;font-family:var(--font);cursor:pointer;}
+#impression-etat{font-size:12px;color:var(--green);margin-left:8px;}
 #btn-ng{padding:12px 36px;border-radius:24px;background:var(--blue-l);border:1px solid var(--blue-m);
   color:var(--blue);font-size:15px;font-weight:700;cursor:pointer;font-family:var(--font);}
 #coach-body::-webkit-scrollbar{width:3px;}
@@ -424,9 +425,9 @@ table#grid td.hascands{font-size:0;padding:0;vertical-align:top;}
     <button class="mbtn" id="bnote" onclick="setMode('note')">
       <svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>Note
     </button>
-  </div>
-  <div id="zone-pad"></div>
-  <div id="zone-actions">
+    <!-- Fix v19 (retour Roland, iPhone 16 Pro) : les boutons Undo/Coach/H? étaient dans une
+         rangée séparée (#zone-actions, 48px). Fusionnés ici avec Valeur/Note sur UNE seule
+         rangée pour rendre ~48px au bandeau coach (zone d'explication trop courte). -->
     <button class="abtn abtn-undo" onclick="doUndo()">
       <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg>Undo
     </button>
@@ -437,6 +438,7 @@ table#grid td.hascands{font-size:0;padding:0;vertical-align:top;}
       <svg viewBox="0 0 24 24"><path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3M12 17h.01"/></svg>H ?
     </button>
   </div>
+  <div id="zone-pad"></div>
   <div id="zone-coach">
     <div id="coach-hd">
       <div id="coach-lbl">
@@ -476,6 +478,17 @@ table#grid td.hascands{font-size:0;padding:0;vertical-align:top;}
         <p id="ws-no-tech" style="font-size:12px;color:var(--muted);display:none;">Toutes les valeurs ont été placées avec l'aide du coach.</p>
       </div>
       <div class="win-orient" id="ws-orient"></div>
+      <!-- Fix v19 (1/12, retour Roland) : champ "impression" (schéma v3) — texte libre du joueur
+           sur le DÉROULÉ de la partie, distinct de la note qui désigne la grille. Visible
+           seulement si la partie vient de la bibliothèque (sinon rien où l'enregistrer).
+           Enregistré à la sortie du champ et via le bouton ; modifiable aussi depuis la
+           bibliothèque. -->
+      <div class="win-card" id="win-impression-card" style="display:none;">
+        <h3>Mon impression sur la partie</h3>
+        <textarea id="win-impression" rows="3" placeholder="Difficultés rencontrées, techniques marquantes, ressenti…" onblur="enregistrerImpression()"></textarea>
+        <button id="btn-save-impression" type="button" onclick="enregistrerImpression()">Enregistrer</button>
+        <span id="impression-etat"></span>
+      </div>
       <button id="btn-ng" onclick="goHome()">Nouvelle partie</button>
       <!-- Fix v12 (23/11, retour Roland point 1) : visible UNIQUEMENT quand ce bilan est une
            relecture d'une grille déjà résolue rouverte depuis la bibliothèque (voir
@@ -5164,6 +5177,7 @@ function showBilan(){
   // pour une relecture (voir showBilanDepuisBdd()), jamais pour un gain qui vient d'arriver.
   document.getElementById('btn-retour-biblio').style.display='none';
   document.getElementById('win').classList.add('show');
+  chargerImpression();
   // Fix v64 (intégration bibliothèque) : si cette partie provient de la bibliothèque,
   // répercuter le bilan (même structure que schema_grille.jsonc) et l'état final de la grille.
   // Échec silencieux (voir saveGame()) : ne doit jamais empêcher l'écran de victoire de s'afficher.
@@ -5203,6 +5217,35 @@ function showBilanDepuisBdd(bilan,diffLabel){
   document.getElementById('win-sub').textContent='Grille '+diffLabel+' complétée en '+fmt(bilan.dureeSecondes||0)+' !';
   document.getElementById('btn-retour-biblio').style.display='inline-block';
   document.getElementById('win').classList.add('show');
+  chargerImpression();
+}
+
+// Fix v19 (1/12) : champ "impression" de l'écran de succès (voir #win-impression-card).
+// chargerImpression() pré-remplit le champ depuis la base (une relecture ou une grille rejouée
+// peut déjà en porter une) ; enregistrerImpression() n'écrit que si le texte a changé.
+let _impressionEnregistree='';
+async function chargerImpression(){
+  const carte=document.getElementById('win-impression-card');
+  if(!_grilleBddId){carte.style.display='none';return;}
+  carte.style.display='';
+  document.getElementById('impression-etat').textContent='';
+  try{
+    const g=await obtenirGrille(_grilleBddId);
+    _impressionEnregistree=(g&&g.impression)||'';
+  }catch(e){_impressionEnregistree='';}
+  document.getElementById('win-impression').value=_impressionEnregistree;
+}
+async function enregistrerImpression(){
+  if(!_grilleBddId)return;
+  const texte=document.getElementById('win-impression').value.trim();
+  if(texte===_impressionEnregistree)return;
+  try{
+    await mettreAJourGrille(_grilleBddId,{impression:texte});
+    _impressionEnregistree=texte;
+    document.getElementById('impression-etat').textContent='✓ enregistré';
+  }catch(e){
+    document.getElementById('impression-etat').textContent='Échec de l\'enregistrement';
+  }
 }
 
 // ═══ TIMER & CLAVIER ═══

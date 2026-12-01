@@ -54,6 +54,24 @@
   .badge.diff-Expert{background:#fdeceb;color:#8a2c24;}
   .badge.etoile{background:var(--bleu);color:#fff;}
   .carte .actions button{padding:7px 11px;font-size:13px;}
+  .carte .impression{font-size:12px;color:#555;font-style:italic;margin:0 0 6px;white-space:pre-line;}
+
+  /* Fix v19 (1/12, retour Roland) : un seul bouton "Actions" par grille ouvre un menu déroulant
+     (au lieu de 3 boutons côte à côte qui alourdissaient chaque carte). Le menu s'ouvre DANS la
+     carte (pas en superposition) : aucun risque d'être rogné par le bord de l'écran sur iPhone. */
+  .carte .barre{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;}
+  .carte .barre .badges{flex:1;min-width:0;}
+  button.btnMenu{background:#fff;color:var(--bleu);border:1px solid var(--bleu);padding:6px 12px;font-size:13px;margin:0;white-space:nowrap;}
+  .carte .menu{display:none;margin-top:8px;border:1px solid #ddd;border-radius:8px;background:#fff;overflow:hidden;}
+  .carte .menu.ouvert{display:block;}
+  .carte .menu button{display:block;width:100%;text-align:left;background:#fff;color:var(--texte);border:none;border-radius:0;border-bottom:1px solid #eee;padding:11px 14px;font-size:14px;margin:0;}
+  .carte .menu button:last-child{border-bottom:none;}
+  .carte .menu button:active{background:#eef4fa;}
+  .carte .menu button.danger-txt{color:#b3443c;}
+  .carte .editeur{display:none;margin-top:8px;}
+  .carte .editeur.ouvert{display:block;}
+  .carte .editeur label{display:block;font-size:12px;font-weight:600;color:#555;margin:6px 0 3px;}
+  .carte .editeur textarea{min-height:56px;}
 
   .vide-liste{color:#888;font-size:13px;text-align:center;padding:20px 0;}
 
@@ -141,33 +159,76 @@ function render(grilles, activeId) {
 
     // Fix v2 (22/11, intégration coach) : libellé contextuel selon le statut — "Reprendre" a du
     // sens pour une grille déjà commencée, pas pour une grille jamais ouverte.
-    const libelleOuvrir = g.statut === 'nonResolu' ? 'Ouvrir dans le coach'
-      : g.statut === 'enCours' ? 'Reprendre'
-      : 'Revoir la grille résolue';
+    // Fix v19 (1/12, retour Roland) : ces actions vivent maintenant dans le menu déroulant.
+    const libelleOuvrir = g.statut === 'nonResolu' ? '▶ Jouer cette grille'
+      : g.statut === 'enCours' ? '▶ Reprendre'
+      : '👁 Revoir la résolution';
+    const impression = (g.impression || '').trim();
 
     carte.innerHTML = `
       <div class="note${noteClasse}">${escapeHtml(note)}</div>
+      ${impression ? `<div class="impression">« ${escapeHtml(impression)} »</div>` : ''}
       <div class="infos">Capturée le ${formatDate(g.dateCapture)}</div>
-      <div>
-        ${g.id === activeId ? '<span class="badge etoile">★ Grille active</span>' : ''}
-        <span class="badge statut-${g.statut}">${LIBELLE_STATUT[g.statut] || g.statut}</span>
-        <span class="badge diff-${g.difficulte}">${g.difficulte}</span>
+      <div class="barre">
+        <div class="badges">
+          ${g.id === activeId ? '<span class="badge etoile">★</span>' : ''}
+          <span class="badge statut-${g.statut}">${LIBELLE_STATUT[g.statut] || g.statut}</span>
+          <span class="badge diff-${g.difficulte}">${g.difficulte}</span>
+        </div>
+        <button type="button" class="btnMenu">Actions ▾</button>
       </div>
-      <div class="actions" style="margin-top:8px;">
+      <div class="menu">
         <button type="button" class="btnChoisir">${libelleOuvrir}</button>
-        ${g.statut !== 'nonResolu' ? '<button type="button" class="secondary btnRejouer">🔄 Rejouer depuis zéro</button>' : ''}
-        <button type="button" class="secondary btnSupprimer">Supprimer</button>
+        ${g.statut !== 'nonResolu' ? '<button type="button" class="btnRejouer">🔄 Rejouer depuis zéro</button>' : ''}
+        <button type="button" class="btnEditer">✏️ Modifier la note / mon impression</button>
+        <button type="button" class="btnSupprimer danger-txt">🗑 Supprimer</button>
+      </div>
+      <div class="editeur">
+        <label>Note (identifie la grille : source, page…)</label>
+        <textarea class="champNote" rows="2">${escapeHtml(g.note || '')}</textarea>
+        <label>Mon impression sur le déroulé du jeu</label>
+        <textarea class="champImpression" rows="3" placeholder="Difficultés rencontrées, techniques marquantes, ressenti…">${escapeHtml(g.impression || '')}</textarea>
+        <div style="margin-top:6px;">
+          <button type="button" class="btnEnregistrerTextes">Enregistrer</button>
+          <button type="button" class="secondary btnAnnulerTextes">Annuler</button>
+        </div>
       </div>
     `;
+    const menu = carte.querySelector('.menu');
+    const editeur = carte.querySelector('.editeur');
+    carte.querySelector('.btnMenu').addEventListener('click', () => {
+      const etaitOuvert = menu.classList.contains('ouvert');
+      fermerMenus();
+      if (!etaitOuvert) menu.classList.add('ouvert');
+    });
     carte.querySelector('.btnChoisir').addEventListener('click', () => choisirGrille(g.id));
     // Fix v3 (23/11, retour Roland) : disponible dès qu'une grille a une progression à
     // perdre (en cours OU résolue) — relance la MÊME grille (mêmes valeursSources) depuis zéro,
     // candidats/hypothèses/bilan précédents définitivement effacés (voir rejouerDepuisZero()).
     const btnRejouer = carte.querySelector('.btnRejouer');
     if (btnRejouer) btnRejouer.addEventListener('click', () => rejouerDepuisZero(g.id, note));
+    carte.querySelector('.btnEditer').addEventListener('click', () => {
+      menu.classList.remove('ouvert');
+      editeur.classList.add('ouvert');
+    });
+    carte.querySelector('.btnAnnulerTextes').addEventListener('click', () => editeur.classList.remove('ouvert'));
+    carte.querySelector('.btnEnregistrerTextes').addEventListener('click', async () => {
+      try {
+        await mettreAJourGrille(g.id, {
+          note: carte.querySelector('.champNote').value.trim(),
+          impression: carte.querySelector('.champImpression').value.trim(),
+        });
+        await rafraichirListe();
+      } catch (err) { alert('Erreur : ' + err.message); }
+    });
     carte.querySelector('.btnSupprimer').addEventListener('click', () => supprimerAvecConfirmation(g.id, note));
     liste.appendChild(carte);
   });
+}
+
+// Referme tous les menus déroulants ouverts (un seul menu ouvert à la fois).
+function fermerMenus() {
+  document.querySelectorAll('.carte .menu.ouvert').forEach(m => m.classList.remove('ouvert'));
 }
 
 // Échappement minimal — le mot libre est de la donnée joueur affichée dans
@@ -301,7 +362,10 @@ document.getElementById('btnVider').addEventListener('click', async () => {
   }
 });
 
-rafraichirListe();
+// Fix v19 (1/12, stabilisation de la base) : au chargement, migre vers le schéma v3 les grilles
+// écrites par une version antérieure (historique d'annulation allégé, champ impression ajouté).
+// Silencieux en cas d'échec : la liste reste utilisable, la migration retentera au prochain accès.
+compacterBase().catch(() => {}).then(() => rafraichirListe());
 
 // Fix v2 (22/11, PWA — voir le commentaire dans coach.html).
 if ('serviceWorker' in navigator) {

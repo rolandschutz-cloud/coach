@@ -87,6 +87,44 @@ function _ouvrirBase() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// SCHÉMA v3 (stabilisation de la base, 1/12) — NORMALISATION D'UN ENREGISTREMENT
+// ═══════════════════════════════════════════════════════════════════════════
+// Appliquée à CHAQUE écriture (ajouterGrille, mettreAJourGrille — donc aussi l'import) pour
+// que la base reste toujours dans le même état, quelle que soit la version de l'appli qui a
+// écrit l'enregistrement. Idempotente : la rappeler sur un enregistrement déjà normalisé ne
+// change rien.
+//
+// Règles :
+//  - versionSchema = 3 sur chaque enregistrement (permettra de migrer proprement un jour,
+//    p. ex. vers SQLite, en sachant exactement quelle forme on lit).
+//  - impression : texte libre du joueur sur le DÉROULÉ du jeu (distinct de `note`, qui désigne
+//    la grille elle-même : source, page, remarque de capture). Chaîne vide par défaut.
+//  - Grille RÉSOLUE : on ne garde de etatCoach que ce qui sert à la réafficher (P, S, B, minuteur,
+//    compteurs). L'historique d'annulation (hist) et les instantanés d'hypothèses (hyps) sont
+//    supprimés — ils représentaient l'essentiel du poids de la base et ne servent plus.
+//  - Grille EN COURS : hist plafonné aux HIST_MAX derniers coups (l'annulation sert surtout à
+//    rejouer un passage récent ; les hypothèses ramènent exactement à leur point de départ
+//    grâce à leurs propres instantanés, conservés eux en entier).
+const VERSION_SCHEMA = 3;
+const HIST_MAX = 50;
+
+function _normaliserEnregistrement(g) {
+  if (!g || typeof g !== 'object') return g;
+  g.versionSchema = VERSION_SCHEMA;
+  if (typeof g.impression !== 'string') g.impression = '';
+  if (g.etatCoach && typeof g.etatCoach === 'object') {
+    const e = g.etatCoach;
+    if (g.statut === 'resolu') {
+      e.hist = [];
+      e.hyps = [];
+    } else if (Array.isArray(e.hist) && e.hist.length > HIST_MAX) {
+      e.hist = e.hist.slice(-HIST_MAX);
+    }
+  }
+  return g;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // GRILLES — LECTURE / ÉCRITURE
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -98,6 +136,7 @@ function _ouvrirBase() {
 async function ajouterGrille(grille) {
   const db = await _ouvrirBase();
   const tx = db.transaction(MAGASIN_GRILLES, 'readwrite');
+  _normaliserEnregistrement(grille);
   tx.objectStore(MAGASIN_GRILLES).add(grille);
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve(grille);
@@ -143,11 +182,27 @@ async function mettreAJourGrille(id, champsPartiels) {
     ...champsPartiels,
     derniereModification: champsPartiels.derniereModification || new Date().toISOString(),
   };
+  _normaliserEnregistrement(miseAJour);
   magasin.put(miseAJour);
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve(miseAJour);
     tx.onerror = () => reject(tx.error);
   });
+}
+
+// Migration automatique vers le schéma v3 des enregistrements déjà présents en base (écrits par
+// une version antérieure) : réécrit uniquement ceux dont versionSchema < VERSION_SCHEMA, en
+// conservant leur derniereModification (une migration n'est pas une modification du joueur).
+// Appelée au chargement de la bibliothèque. Renvoie le nombre d'enregistrements migrés.
+async function compacterBase() {
+  const toutes = await listerGrilles();
+  let migrees = 0;
+  for (const g of toutes) {
+    if ((g.versionSchema || 0) >= VERSION_SCHEMA) continue;
+    await mettreAJourGrille(g.id, { versionSchema: VERSION_SCHEMA, derniereModification: g.derniereModification });
+    migrees++;
+  }
+  return migrees;
 }
 
 // Supprime une grille (pas de "corbeille" — suppression définitive).
@@ -358,6 +413,7 @@ function evaluerDifficulte(valeursSources) {
 // v47 (partage natif si possible, sinon téléchargement classique).
 async function exporterBase() {
   const grilles = await listerGrilles();
+  grilles.forEach(_normaliserEnregistrement); // copies lues en base : le fichier exporté est toujours allégé
   const parametres = await obtenirParametres();
   const contenu = {
     // Fix v2 (22/11, reprise fidèle — voir schema_grille.jsonc) : versionExport passe à 2 car
@@ -365,7 +421,10 @@ async function exporterBase() {
     // reste compatible avec un fichier v1 : une grille sans etatCoach est juste traitée comme
     // une grille neuve par le coach (voir ouvrirDepuisBdd() dans coach.html) — aucune migration
     // de données nécessaire au moment de l'import.
-    versionExport: 2,
+    // Fix v3 (1/12, stabilisation) : versionExport 3 = enregistrements normalisés (versionSchema,
+    // champ impression, historique allégé — voir _normaliserEnregistrement). importerBase()
+    // accepte toujours les fichiers v1 et v2 : chaque grille est normalisée à l'écriture.
+    versionExport: 3,
     dateExport: new Date().toISOString(),
     // Rappel discret (voir échange du 21/09) : la db peut contenir des
     // grilles issues de livrets/journaux achetés — ce fichier est un outil
@@ -378,7 +437,9 @@ async function exporterBase() {
     parametres: { grilleActiveId: parametres.grilleActiveId },
     grilles,
   };
-  const texte = JSON.stringify(contenu, null, 2);
+  // Fix v3 (1/12) : export COMPACT (sans indentation) — le JSON indenté de grilles très imbriquées
+  // pesait 3 à 4 fois plus pour exactement le même contenu. L'import n'est pas affecté.
+  const texte = JSON.stringify(contenu);
 
   // Nom de fichier horodaté à la minute (voir correctif du 19/09 : la date
   // seule ne suffit pas, deux exports le même jour se seraient écrasés).
@@ -419,8 +480,8 @@ async function importerBase(texteJSON) {
   if (!contenu || !Array.isArray(contenu.grilles)) {
     throw new Error('Fichier invalide : structure inattendue (pas de "grilles").');
   }
-  // Pas de logique de migration pour l'instant (un seul format existe, v1) —
-  // à ajouter ici le jour où versionExport changera.
+  // Migration : les fichiers v1/v2 sont acceptés tels quels — chaque grille passe par
+  // ajouterGrille()/mettreAJourGrille(), qui appliquent _normaliserEnregistrement() (schéma v3).
 
   const rapport = { ajoutees: 0, misesAJour: 0, ignoreesInvalides: [], ignoreesAnciennes: 0 };
 
