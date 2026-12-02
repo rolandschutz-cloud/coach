@@ -110,10 +110,11 @@
 <div class="screen" id="screen-2">
   <p class="etape">Étape 2 sur 3 — coins de la grille</p>
   <div class="panel">
-    <p class="hint">Faites glisser les 4 points rouges sur les <strong>coins extérieurs</strong> de la grille (ordre libre).</p>
+    <p class="hint">Faites glisser les 4 points rouges sur les <strong>coins extérieurs</strong> de la grille (ordre libre) — une loupe s'affiche pendant le déplacement. Si la grille est <strong>couchée</strong> dans la photo, appuyez d'abord sur « Pivoter la photo ».</p>
     <canvas id="srcCanvas" width="500" height="500"></canvas>
     <button id="btnAnalyser">Analyser</button>
     <button id="btnReinitCoins" class="secondary">Réinitialiser les coins</button>
+    <button id="btnPivoter" class="secondary">↻ Pivoter la photo</button>
     <button id="btnChangerPhoto" class="secondary">Changer de photo</button>
   </div>
 </div>
@@ -234,15 +235,39 @@ document.getElementById('fileInput').addEventListener('change', (e) => {
   const im = new Image();
   im.onload = () => {
     img = im;
-    const maxDim = 700;
-    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-    srcCanvas.width = Math.round(img.width * scale);
-    srcCanvas.height = Math.round(img.height * scale);
-    resetCorners();
-    dessinerSrc();
+    ajusterCanvasSource();
     afficherEcran(2);
+    dessinerSrc(); // redessiné une fois l'écran 2 visible : la taille affichée n'est connue qu'à ce moment (voir facteurAffichage())
   };
   im.src = imgObjectUrl;
+});
+
+// Dimensionne le canvas source d'après l'image courante (max 700 px de côté) et replace les coins.
+function ajusterCanvasSource() {
+  const maxDim = 700;
+  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  srcCanvas.width = Math.round(img.width * scale);
+  srcCanvas.height = Math.round(img.height * scale);
+  resetCorners();
+  dessinerSrc();
+}
+
+// Fix v20 (2/12, retour Roland — photo prise en paysage, à reprendre une fois sur deux) : si la
+// grille apparaît couchée dans la photo (appareil tenu en paysage devant une page portrait),
+// l'OCR recevait une grille tournée de 90° et ne reconnaissait rien — d'où la reprise de photo.
+// Ce bouton fait pivoter l'image de 90° dans le sens horaire (image reconstruite sur un canvas,
+// qui sert ensuite de source à la place de l'<img>) — plus besoin de reprendre la photo.
+document.getElementById('btnPivoter').addEventListener('click', () => {
+  if (!img) return;
+  const w = img.width, h = img.height;
+  const c = document.createElement('canvas');
+  c.width = h; c.height = w;
+  const cx = c.getContext('2d');
+  cx.translate(h, 0);
+  cx.rotate(Math.PI / 2);
+  cx.drawImage(img, 0, 0);
+  img = c;
+  ajusterCanvasSource();
 });
 
 document.getElementById('btnChangerPhoto').addEventListener('click', reinitialiserCapture);
@@ -259,45 +284,109 @@ function resetCorners() {
 }
 document.getElementById('btnReinitCoins').addEventListener('click', () => { resetCorners(); dessinerSrc(); });
 
+// Fix v20 (2/12, retour Roland — "les petits points rouges sont encore un peu petits") : le canvas
+// est dessiné en coordonnées internes (≤ 700 px) mais affiché plus petit (largeur de l'écran,
+// ~370 px sur iPhone) — un rayon fixe de 9 px interne ne faisait que ~5 px à l'écran. Les tailles
+// sont donc exprimées en px ÉCRAN et converties via facteurAffichage() (px internes par px écran).
+function facteurAffichage() {
+  const w = srcCanvas.getBoundingClientRect().width;
+  return w > 0 ? srcCanvas.width / w : 1;
+}
+const RAYON_POINT_PX = 15;   // rayon visible des points (px écran)
+const RAYON_PRISE_PX = 50;   // distance max du doigt au point pour l'attraper (px écran)
+const DIAMETRE_LOUPE_PX = 120;
+const ZOOM_LOUPE = 3;
+
 function dessinerSrc() {
   sctx.clearRect(0, 0, srcCanvas.width, srcCanvas.height);
   if (img) sctx.drawImage(img, 0, 0, srcCanvas.width, srcCanvas.height);
   if (!corners) return;
-  sctx.strokeStyle = '#e63946'; sctx.lineWidth = 2;
+  const k = facteurAffichage();
+  sctx.strokeStyle = '#e63946'; sctx.lineWidth = 2 * k;
   sctx.beginPath();
   corners.forEach(([x, y], i) => i === 0 ? sctx.moveTo(x, y) : sctx.lineTo(x, y));
   sctx.closePath(); sctx.stroke();
-  corners.forEach(([x, y]) => {
-    sctx.fillStyle = '#e63946';
-    sctx.beginPath(); sctx.arc(x, y, 9, 0, Math.PI * 2); sctx.fill();
+  corners.forEach(([x, y], i) => {
+    // Point plein semi-transparent (la grille reste visible dessous) + contour blanc (visible
+    // sur fond sombre) + petit centre plein pour viser précisément le coin.
+    sctx.fillStyle = i === dragIdx ? 'rgba(230,57,70,.55)' : 'rgba(230,57,70,.75)';
+    sctx.beginPath(); sctx.arc(x, y, RAYON_POINT_PX * k, 0, Math.PI * 2); sctx.fill();
+    sctx.strokeStyle = '#fff'; sctx.lineWidth = 2 * k;
+    sctx.beginPath(); sctx.arc(x, y, RAYON_POINT_PX * k, 0, Math.PI * 2); sctx.stroke();
+    sctx.fillStyle = '#fff';
+    sctx.beginPath(); sctx.arc(x, y, 2 * k, 0, Math.PI * 2); sctx.fill();
   });
+  dessinerLoupe(k);
+}
+
+// Loupe : pendant le glissement d'un coin, affiche un agrandissement (×3, pris dans l'image
+// d'origine, donc net) de la zone autour du point — le doigt cache normalement exactement ce
+// qu'on veut viser. Placée à l'opposé du point (côté horizontal et vertical) pour ne jamais
+// se retrouver sous le doigt.
+function dessinerLoupe(k) {
+  if (dragIdx < 0 || !img) return;
+  const D = DIAMETRE_LOUPE_PX * k, R = D / 2, marge = 8 * k;
+  const [cx, cy] = corners[dragIdx];
+  const lx = cx < srcCanvas.width / 2 ? srcCanvas.width - R - marge : R + marge;
+  const ly = cy < srcCanvas.height * 0.4 ? srcCanvas.height - R - marge : R + marge;
+  const ratio = img.width / srcCanvas.width;       // px image d'origine par px canvas
+  const demi = (R / ZOOM_LOUPE) * ratio;           // demi-côté de la zone source, en px image
+  sctx.save();
+  sctx.beginPath(); sctx.arc(lx, ly, R, 0, Math.PI * 2); sctx.clip();
+  sctx.fillStyle = '#fff'; sctx.fillRect(lx - R, ly - R, D, D);
+  sctx.drawImage(img, cx * ratio - demi, cy * ratio - demi, 2 * demi, 2 * demi, lx - R, ly - R, D, D);
+  sctx.restore();
+  sctx.strokeStyle = '#e63946'; sctx.lineWidth = 3 * k;
+  sctx.beginPath(); sctx.arc(lx, ly, R, 0, Math.PI * 2); sctx.stroke();
+  // Réticule au centre : le coin de la grille doit se trouver exactement sous ce croisement.
+  sctx.strokeStyle = '#e63946'; sctx.lineWidth = 1.5 * k;
+  sctx.beginPath();
+  sctx.moveTo(lx - 12 * k, ly); sctx.lineTo(lx + 12 * k, ly);
+  sctx.moveTo(lx, ly - 12 * k); sctx.lineTo(lx, ly + 12 * k);
+  sctx.stroke();
 }
 
 let dragIdx = -1;
+let dragDecalage = [0, 0]; // écart entre le doigt et le centre du point à la prise
 function posFromEvent(e) {
   const rect = srcCanvas.getBoundingClientRect();
-  const cx = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
-  const cy = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+  const pt = e.touches && e.touches.length ? e.touches[0] : e;
+  const cx = pt.clientX - rect.left;
+  const cy = pt.clientY - rect.top;
   return [cx * (srcCanvas.width / rect.width), cy * (srcCanvas.height / rect.height)];
 }
 function startDrag(e) {
   if (!corners) return;
   const [x, y] = posFromEvent(e);
-  let best = -1, bestD = 900; // rayon de capture un peu plus large qu'au prototype (doigt vs souris)
+  const rayon = RAYON_PRISE_PX * facteurAffichage();
+  let best = -1, bestD = rayon * rayon;
   corners.forEach(([cx, cy], i) => {
     const d = (cx - x) ** 2 + (cy - y) ** 2;
     if (d < bestD) { bestD = d; best = i; }
   });
   dragIdx = best;
+  if (best >= 0) {
+    // Le point ne "saute" pas sous le doigt : on conserve l'écart de la prise initiale (on peut
+    // donc attraper le point en touchant à côté, et viser avec la loupe sans le cacher).
+    dragDecalage = [corners[best][0] - x, corners[best][1] - y];
+    dessinerSrc();
+  }
 }
 function moveDrag(e) {
   if (dragIdx < 0) return;
   e.preventDefault();
   const [x, y] = posFromEvent(e);
-  corners[dragIdx] = [x, y];
+  corners[dragIdx] = [
+    Math.min(srcCanvas.width, Math.max(0, x + dragDecalage[0])),
+    Math.min(srcCanvas.height, Math.max(0, y + dragDecalage[1])),
+  ];
   dessinerSrc();
 }
-function endDrag() { dragIdx = -1; }
+function endDrag() {
+  if (dragIdx < 0) return;
+  dragIdx = -1;
+  dessinerSrc(); // retire la loupe
+}
 srcCanvas.addEventListener('mousedown', startDrag);
 srcCanvas.addEventListener('mousemove', moveDrag);
 window.addEventListener('mouseup', endDrag);
