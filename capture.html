@@ -102,7 +102,14 @@
       petites dans l'image (façon « timbre-poste ») : plus la grille occupe de place dans la
       photo, meilleure sera la reconnaissance.
     </p>
-    <input type="file" id="fileInput" accept="image/*" capture="environment">
+    <!-- Fix v21 (3/12, retour Roland) : sur iOS, un seul <input type="file" capture> affichait deux
+         boutons natifs qui menaient tous deux à l'appareil photo. Deux champs cachés distincts,
+         pilotés par deux vrais boutons : l'un avec `capture` (ouvre l'appareil photo), l'autre sans
+         (ouvre la photothèque / les fichiers, pour une capture d'écran ou une photo existante). -->
+    <button type="button" id="btnPhoto">📷 Prendre une photo</button>
+    <button type="button" id="btnFichier" class="secondary">🖼 Choisir un fichier</button>
+    <input type="file" id="fileInput" accept="image/*" capture="environment" style="display:none;">
+    <input type="file" id="fileInputGalerie" accept="image/*" style="display:none;">
   </div>
 </div>
 
@@ -206,6 +213,7 @@ function reinitialiserCapture() {
   caseSelectionnee = null;
   idDerniereGrilleValidee = null;
   document.getElementById('fileInput').value = '';
+  document.getElementById('fileInputGalerie').value = '';
   document.getElementById('noteJoueur').value = '';
   document.getElementById('compteurNote').textContent = '0 caractère';
   document.getElementById('compteurNote').className = '';
@@ -227,7 +235,9 @@ construirePad();
 // positionnement des coins (pas de bouton "suivant" séparé — le choix du
 // fichier suffit à avancer).
 // ═══════════════════════════════════════════════════════════════════════
-document.getElementById('fileInput').addEventListener('change', (e) => {
+document.getElementById('btnPhoto').addEventListener('click', () => document.getElementById('fileInput').click());
+document.getElementById('btnFichier').addEventListener('click', () => document.getElementById('fileInputGalerie').click());
+['fileInput', 'fileInputGalerie'].forEach(id => document.getElementById(id).addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
   if (imgObjectUrl) URL.revokeObjectURL(imgObjectUrl);
@@ -240,7 +250,7 @@ document.getElementById('fileInput').addEventListener('change', (e) => {
     dessinerSrc(); // redessiné une fois l'écran 2 visible : la taille affichée n'est connue qu'à ce moment (voir facteurAffichage())
   };
   im.src = imgObjectUrl;
-});
+}));
 
 // Dimensionne le canvas source d'après l'image courante (max 700 px de côté) et replace les coins.
 function ajusterCanvasSource() {

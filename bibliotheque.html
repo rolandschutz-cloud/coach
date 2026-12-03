@@ -54,6 +54,9 @@
   .badge.diff-Expert{background:#fdeceb;color:#8a2c24;}
   .badge.etoile{background:var(--bleu);color:#fff;}
   .carte .actions button{padding:7px 11px;font-size:13px;}
+  .carte .numero{display:inline-block;background:#eee;color:#666;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:600;margin-right:4px;}
+  .tri{margin:0 0 10px;font-size:13px;color:#555;}
+  .tri select{font-size:13px;padding:5px 8px;border:1px solid #ccc;border-radius:6px;background:#fff;margin-left:4px;}
   .carte .impression{font-size:12px;color:#555;font-style:italic;margin:0 0 6px;white-space:pre-line;}
 
   /* Fix v19 (1/12, retour Roland) : un seul bouton "Actions" par grille ouvre un menu déroulant
@@ -96,6 +99,13 @@
     <button type="button" class="filtre" data-statut="enCours">En cours</button>
     <button type="button" class="filtre" data-statut="resolu">Résolues</button>
   </div>
+  <div class="tri">Tri :
+    <select id="selectTri">
+      <option value="entree">Ordre d'entrée (anciennes d'abord)</option>
+      <option value="entreeDesc">Ordre d'entrée (récentes d'abord)</option>
+      <option value="activite">Dernière activité</option>
+    </select>
+  </div>
   <div id="liste"></div>
 </div>
 
@@ -133,15 +143,35 @@ const LIBELLE_STATUT = { nonResolu: 'À faire', enCours: 'En cours', resolu: 'R�
 // bibliothèque n'est jamais assez grande — voir échange du 19/09 sur la
 // taille de la base — pour que ça coûte quoi que ce soit en performance).
 // ═══════════════════════════════════════════════════════════════════════
+// Fix v21 (3/12, retour Roland — les cartes changeaient de place après chaque modification ou
+// partie) : l'ordre par défaut est maintenant l'ORDRE D'ENTRÉE (date de capture/saisie), qui ne
+// bouge jamais — une carte garde sa place quoi qu'on en fasse. Chaque grille porte aussi son
+// numéro d'entrée (n° 1 = la plus ancienne), calculé sur TOUTE la base (le numéro reste le
+// même quel que soit le filtre actif). Deux autres tris au choix, mémorisés sur l'appareil.
+const MODES_TRI = {
+  entree: 'Ordre d\'entrée (anciennes d\'abord)',
+  entreeDesc: 'Ordre d\'entrée (récentes d\'abord)',
+  activite: 'Dernière activité',
+};
+function lireModeTri() {
+  try { const m = localStorage.getItem('biblioTri'); if (MODES_TRI[m]) return m; } catch (e) {}
+  return 'entree';
+}
+function ecrireModeTri(m) { try { localStorage.setItem('biblioTri', m); } catch (e) {} }
+
 async function rafraichirListe() {
-  const [grilles, parametres] = await Promise.all([
-    listerGrilles({ statut: filtreStatut || undefined }),
-    obtenirParametres(),
-  ]);
-  render(grilles, parametres.grilleActiveId);
+  const [toutes, parametres] = await Promise.all([listerGrilles(), obtenirParametres()]);
+  const parEntree = [...toutes].sort((a, b) => (a.dateCapture || '').localeCompare(b.dateCapture || ''));
+  const numeros = new Map(parEntree.map((g, i) => [g.id, i + 1]));
+  let grilles = filtreStatut ? toutes.filter(g => g.statut === filtreStatut) : toutes;
+  const mode = lireModeTri();
+  if (mode === 'entree') grilles = [...grilles].sort((a, b) => numeros.get(a.id) - numeros.get(b.id));
+  else if (mode === 'entreeDesc') grilles = [...grilles].sort((a, b) => numeros.get(b.id) - numeros.get(a.id));
+  else grilles = [...grilles].sort((a, b) => (b.derniereModification || '').localeCompare(a.derniereModification || ''));
+  render(grilles, parametres.grilleActiveId, numeros);
 }
 
-function render(grilles, activeId) {
+function render(grilles, activeId, numeros) {
   const liste = document.getElementById('liste');
   liste.innerHTML = '';
 
@@ -166,7 +196,7 @@ function render(grilles, activeId) {
     const impression = (g.impression || '').trim();
 
     carte.innerHTML = `
-      <div class="note${noteClasse}">${escapeHtml(note)}</div>
+      <div class="note${noteClasse}"><span class="numero">n° ${numeros.get(g.id)}</span> ${escapeHtml(note)}</div>
       ${impression ? `<div class="impression">« ${escapeHtml(impression)} »</div>` : ''}
       <div class="infos">Capturée le ${formatDate(g.dateCapture)}</div>
       <div class="barre">
@@ -365,6 +395,8 @@ document.getElementById('btnVider').addEventListener('click', async () => {
 // Fix v19 (1/12, stabilisation de la base) : au chargement, migre vers le schéma v3 les grilles
 // écrites par une version antérieure (historique d'annulation allégé, champ impression ajouté).
 // Silencieux en cas d'échec : la liste reste utilisable, la migration retentera au prochain accès.
+document.getElementById('selectTri').value = lireModeTri();
+document.getElementById('selectTri').addEventListener('change', (e) => { ecrireModeTri(e.target.value); rafraichirListe(); });
 compacterBase().catch(() => {}).then(() => rafraichirListe());
 
 // Fix v2 (22/11, PWA — voir le commentaire dans coach.html).

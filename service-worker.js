@@ -19,7 +19,7 @@
 // qui force le service worker à retélécharger une copie fraîche au lieu de servir l'ancienne
 // indéfiniment. Oublier de l'incrémenter = l'iPad continue de voir l'ancienne version même
 // après une mise à jour des fichiers sur le serveur.
-const CACHE_VERSION = 'v20';
+const CACHE_VERSION = 'v21';
 const CACHE_NAME = 'sudoku-coach-' + CACHE_VERSION;
 
 // Fix v2 (22/11) : liste exhaustive de l'app shell. Toute nouvelle page/ressource ajoutée au
