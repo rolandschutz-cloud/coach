@@ -50,6 +50,10 @@
   #grid div.cell.low{background:#ffe1b3;}
   #grid div.cell.mid{background:#fff6cc;}
   #grid div.cell.corrigee{background:#e3f3e1;}
+  #grid div.cell.conflit{box-shadow:inset 0 0 0 2px #c0392b;color:#c0392b;}
+  #bandeauQualite{display:none;background:#fff4e0;border:1px solid #efc47a;border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:13px;color:#7a4a00;line-height:1.45;}
+  #bandeauQualite.visible{display:block;}
+  #bandeauQualite button{font-size:13px;padding:8px 12px;margin:6px 6px 0 0;}
   #grid div.cell.selectionnee{outline:2px solid var(--bleu);outline-offset:-2px;}
   #grid div.cell:nth-child(3n){border-right:2px solid #333;}
   #grid div.cell:nth-child(9n){border-right:none;}
@@ -130,6 +134,16 @@
 <div class="screen" id="screen-3">
   <p class="etape">Étape 3 sur 3 — vérification &amp; validation</p>
   <div class="panel">
+    <!-- Fix v22 (7/12, retour Roland) : si l'analyse paraît médiocre (beaucoup de cases à faible
+         confiance et/ou des chiffres en double), on prévient le joueur et on LUI laisse le choix —
+         corriger sur place, garder la photo pour une saisie manuelle plus tard, ou reprendre la
+         photo : on ne connaît pas son contexte (pressé, loin de la grille, etc.). -->
+    <div id="bandeauQualite">
+      <div id="bandeauTexte"></div>
+      <button type="button" id="btnQualiteCorriger">✏️ Corriger dans la grille</button>
+      <button type="button" id="btnQualiteSauver" class="secondary">💾 Enregistrer la photo (saisie manuelle plus tard)</button>
+      <button type="button" id="btnQualiteReprendre" class="secondary">📷 Reprendre la photo</button>
+    </div>
     <canvas id="miniWarp" width="360" height="360"></canvas>
     <p class="hint" style="text-align:center;margin-top:0;">Touchez une case pour la corriger si besoin.</p>
     <div id="grid"></div>
@@ -183,6 +197,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 let img = null;
 let imgObjectUrl = null;
+let fichierSource = null;      // le File d'origine de la photo (pour l'enregistrer telle quelle si besoin)
 let corners = null;
 const WARP_SIZE = 360;
 
@@ -208,7 +223,8 @@ function afficherEcran(n) {
 
 function reinitialiserCapture() {
   if (imgObjectUrl) { URL.revokeObjectURL(imgObjectUrl); imgObjectUrl = null; }
-  img = null; corners = null;
+  img = null; corners = null; fichierSource = null;
+  document.getElementById('bandeauQualite').classList.remove('visible');
   grilleCourante = confianceCourante = corrigeeCourante = rankedParCase = null;
   caseSelectionnee = null;
   idDerniereGrilleValidee = null;
@@ -240,6 +256,7 @@ document.getElementById('btnFichier').addEventListener('click', () => document.g
 ['fileInput', 'fileInputGalerie'].forEach(id => document.getElementById(id).addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
+  fichierSource = file; // gardé en mémoire pour « Enregistrer la photo » (jamais écrit en base)
   if (imgObjectUrl) URL.revokeObjectURL(imgObjectUrl);
   imgObjectUrl = URL.createObjectURL(file);
   const im = new Image();
@@ -437,6 +454,81 @@ document.getElementById('btnAnalyser').addEventListener('click', () => {
   construireGrilleDepuisResultat(result);
   afficherEcran(3);
   renderGrid3();
+  evaluerQualiteAnalyse();
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+// QUALITÉ DE L'ANALYSE (Fix v22, 7/12, retour Roland — page bombée / ombres : l'analyse
+// produisait des dizaines de cases douteuses et des chiffres en double).
+// Une grille de Sudoku valide ne contient jamais deux fois le même chiffre dans une ligne,
+// une colonne ou un bloc : chaque doublon est donc une erreur d'analyse CERTAINE (on ne sait
+// pas laquelle des deux cases est fausse, d'où le marquage rouge des deux). Les cases à
+// confiance faible (même seuil que l'orange de la grille : marge < 0,08) sont le second signal.
+// ═══════════════════════════════════════════════════════════════════════
+function casesEnConflit() {
+  const res = new Set();
+  if (!grilleCourante) return res;
+  const g = grilleCourante;
+  const marque = (cases) => {
+    const vus = new Map();
+    cases.forEach(([r, c]) => {
+      const v = g[r][c];
+      if (v === 0) return;
+      if (!vus.has(v)) vus.set(v, []);
+      vus.get(v).push(r * 9 + c);
+    });
+    vus.forEach(liste => { if (liste.length > 1) liste.forEach(k => res.add(k)); });
+  };
+  for (let i = 0; i < 9; i++) {
+    marque(Array.from({ length: 9 }, (_, j) => [i, j]));          // ligne i
+    marque(Array.from({ length: 9 }, (_, j) => [j, i]));          // colonne i
+    const br = Math.floor(i / 3) * 3, bc = (i % 3) * 3, bloc = [];
+    for (let r = br; r < br + 3; r++) for (let c = bc; c < bc + 3; c++) bloc.push([r, c]);
+    marque(bloc);                                                  // bloc i
+  }
+  return res;
+}
+
+const SEUIL_CASES_FAIBLES = 6;   // au-delà : photo jugée médiocre (une bonne photo en a 0 à 3)
+const SEUIL_CASES_CONFLIT = 4;   // au moins 2 doublons (4 cases) : un doublon isolé se corrige vite, il ne justifie pas l'alerte (les cases en conflit restent encadrées en rouge dans tous les cas)
+function evaluerQualiteAnalyse() {
+  const bandeau = document.getElementById('bandeauQualite');
+  let faibles = 0;
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+    const m = confianceCourante[r][c];
+    if (grilleCourante[r][c] !== 0 && m !== null && m < 0.08) faibles++;
+  }
+  const nbConflits = casesEnConflit().size;
+  if (faibles < SEUIL_CASES_FAIBLES && nbConflits < SEUIL_CASES_CONFLIT) { bandeau.classList.remove('visible'); return; }
+  const details = [];
+  if (nbConflits >= SEUIL_CASES_CONFLIT) details.push(nbConflits + ' cases en conflit (encadrées en rouge : un même chiffre deux fois dans une ligne, colonne ou bloc)');
+  if (faibles >= SEUIL_CASES_FAIBLES) details.push(faibles + ' cases à faible confiance (en orange)');
+  document.getElementById('bandeauTexte').innerHTML =
+    '<strong>L\'analyse semble peu fiable</strong> — ' + details.join(' et ') +
+    '. Photo prise sur une page bombée, avec des ombres ou un reflet ? À vous de choisir :';
+  bandeau.classList.add('visible');
+}
+document.getElementById('btnQualiteCorriger').addEventListener('click', () => document.getElementById('bandeauQualite').classList.remove('visible'));
+document.getElementById('btnQualiteReprendre').addEventListener('click', reinitialiserCapture);
+// Enregistre la photo d'origine telle quelle (feuille de partage iOS → « Enregistrer l'image »,
+// ou téléchargement sinon) — aucune image n'est jamais stockée dans la base de grilles.
+document.getElementById('btnQualiteSauver').addEventListener('click', async () => {
+  if (!fichierSource) return;
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  const ext = (fichierSource.type && fichierSource.type.split('/')[1]) ? fichierSource.type.split('/')[1].replace('jpeg', 'jpg') : 'jpg';
+  const nom = `grille_sudoku_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}h${p(d.getMinutes())}.${ext}`;
+  const fichier = new File([fichierSource], nom, { type: fichierSource.type || 'image/jpeg' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
+      await navigator.share({ files: [fichier], title: 'Photo de grille Sudoku' });
+      return;
+    }
+  } catch (e) { return; /* partage annulé par le joueur */ }
+  const url = URL.createObjectURL(fichier);
+  const a = document.createElement('a');
+  a.href = url; a.download = nom;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
 });
 
 function construireGrilleDepuisResultat(result) {
@@ -457,6 +549,7 @@ function construireGrilleDepuisResultat(result) {
 // ═══════════════════════════════════════════════════════════════════════
 function renderGrid3() {
   const gridEl = document.getElementById('grid');
+  const conflits = casesEnConflit();
   gridEl.innerHTML = '';
   for (let r = 0; r < 9; r++) {
     for (let c = 0; c < 9; c++) {
@@ -473,6 +566,7 @@ function renderGrid3() {
         if (marge < 0.08) div.className += ' low';
         else if (marge < 0.18) div.className += ' mid';
       }
+      if (conflits.has(r * 9 + c)) div.className += ' conflit';
       if (caseSelectionnee && caseSelectionnee.r === r && caseSelectionnee.c === c) div.className += ' selectionnee';
       div.addEventListener('click', () => selectionnerCase(r, c));
       gridEl.appendChild(div);
