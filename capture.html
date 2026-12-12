@@ -41,7 +41,33 @@
   button:disabled{background:#c6c6c6;cursor:default;}
   input[type=file]{font-size:14px;}
   #srcCanvas{display:block;max-width:100%;border:1px solid #ccc;border-radius:6px;margin:10px 0;cursor:crosshair;touch-action:none;background:#eee;}
-  #miniWarp{display:block;border:1px solid #ccc;border-radius:6px;margin:0 auto 10px;max-width:180px;}
+  #miniWarp{display:block;border:1px solid #ccc;border-radius:6px;margin:0;width:180px;max-width:180px;flex:0 0 auto;}
+  /* Fix v23 (12/12) : en-tête + menu ☰ ; photo redressée à gauche et actions à droite
+     (écran 3), pour que tout tienne sur un iPhone sans défilement. */
+  body{padding-top:10px;}
+  #entete{position:relative;display:flex;align-items:center;justify-content:space-between;margin:0 0 6px;}
+  #entete h1{margin:0;}
+  #btnMenu{background:#fff;color:#222;border:1px solid #ccc;padding:5px 12px;font-size:18px;line-height:1;margin:0;}
+  #menuCapture{display:none;position:absolute;top:100%;right:0;z-index:50;min-width:230px;background:#fff;border:1px solid #bbb;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.18);overflow:hidden;}
+  #menuCapture.ouvert{display:block;}
+  #menuCapture a{display:block;padding:13px 14px;font-size:14px;color:#222;text-decoration:none;border-bottom:1px solid #eee;}
+  #menuCapture a:last-child{border-bottom:none;}
+  #screen-3 .panel{padding:10px;}
+  #rangeeHaut{display:flex;gap:10px;align-items:stretch;margin:0 0 8px;}
+  #actions3{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:8px;}
+  #actions3 button{margin:0;width:100%;padding:11px 8px;font-size:14px;line-height:1.2;}
+  #actions3 .apres-seulement{display:none;}
+  #actions3.apres .avant-seulement{display:none;}
+  #actions3.apres .apres-seulement{display:block;}
+  #zoneMessage .message{margin-top:8px;padding:8px 10px;font-size:13px;}
+  #screen-3 .legend{font-size:10.5px;margin:6px 0 0;white-space:nowrap;}
+  #screen-3 .legend span{width:9px;height:9px;margin-right:3px;}
+  #screen-3 #statutCase{margin-top:6px;}
+  #screen-3 textarea{padding:6px 8px;resize:none;}
+  @media (max-height:760px){
+    #grid{grid-template-columns:repeat(9,31px);grid-template-rows:repeat(9,31px);}
+    .padkey{height:34px;}
+  }
   /* Fix (repris du prototype, 10/09) : width:fit-content pour que le fond
      sombre de la grille n'excède pas les 9 colonnes réelles. */
   #grid{display:grid;grid-template-columns:repeat(9,34px);grid-template-rows:repeat(9,34px);gap:1px;background:#333;border:2px solid #333;width:fit-content;margin:0 auto;}
@@ -85,14 +111,18 @@
 </head>
 <body>
 
-<h1>Capture de grille Sudoku</h1>
 <!-- Fix v2 (22/11, retour Roland) : lien retour vers le coach manquant — on ne pouvait
      quitter capture.html qu'en allant jusqu'au bout d'une capture ou en passant par la
-     bibliothèque. Même intention que le lien "← Accueil du coach" de bibliotheque.html. -->
-<div style="margin:0 0 12px;">
-  <a href="coach.html" style="color:var(--bleu);font-size:13px;text-decoration:none;">← Accueil du coach</a>
-  &nbsp;·&nbsp;
-  <a href="bibliotheque.html" style="color:var(--bleu);font-size:13px;text-decoration:none;">📚 Bibliothèque des grilles</a>
+     bibliothèque. Fix v23 (12/12, retour Roland — éviter le défilement sur iPhone) : les deux
+     liens (accueil du coach, bibliothèque) passent dans un menu ☰ à droite du titre, ce qui
+     économise une ligne sur les 3 écrans. -->
+<div id="entete">
+  <h1>Capture de grille Sudoku</h1>
+  <button type="button" id="btnMenu" aria-label="Menu">☰</button>
+  <div id="menuCapture">
+    <a href="coach.html">← Accueil du coach</a>
+    <a href="bibliotheque.html">📚 Bibliothèque des grilles</a>
+  </div>
 </div>
 
 <!-- ═══ ÉCRAN 1 — Étape 1 : photo (appareil photo ou photothèque) ═══ -->
@@ -132,7 +162,8 @@
 
 <!-- ═══ ÉCRAN 3 — Étapes 3+4+5 réunies : résultat, correction, validation ═══ -->
 <div class="screen" id="screen-3">
-  <p class="etape">Étape 3 sur 3 — vérification &amp; validation</p>
+  <!-- Fix v23 : la ligne « Étape 3 sur 3 » et l'invite « Touchez une case… » sont retirées (le
+       texte d'aide de #statutCase suffit) — de la hauteur gagnée pour tenir sans défilement. -->
   <div class="panel">
     <!-- Fix v22 (7/12, retour Roland) : si l'analyse paraît médiocre (beaucoup de cases à faible
          confiance et/ou des chiffres en double), on prévient le joueur et on LUI laisse le choix —
@@ -144,35 +175,35 @@
       <button type="button" id="btnQualiteSauver" class="secondary">💾 Enregistrer la photo (saisie manuelle plus tard)</button>
       <button type="button" id="btnQualiteReprendre" class="secondary">📷 Reprendre la photo</button>
     </div>
-    <canvas id="miniWarp" width="360" height="360"></canvas>
-    <p class="hint" style="text-align:center;margin-top:0;">Touchez une case pour la corriger si besoin.</p>
+    <!-- Fix v23 (12/12, retour Roland) : photo redressée à gauche (taille inchangée), actions à
+         droite. Avant validation : Valider / Abandonner. Après : Capturer une autre grille /
+         Ouvrir dans le coach (voir btnValider plus bas, qui bascule la classe « apres »). -->
+    <div id="rangeeHaut">
+      <canvas id="miniWarp" width="360" height="360"></canvas>
+      <div id="actions3">
+        <button id="btnValider" class="avant-seulement">✔ Valider la grille</button>
+        <button id="btnAbandonner" class="secondary avant-seulement">✕ Abandonner</button>
+        <!-- Fix v2 (22/11, intégration coach) : id posé par btnValider juste après l'écriture en
+             base (voir plus bas) — permet d'ouvrir DIRECTEMENT cette grille dans le coach sans
+             repasser par la bibliothèque. -->
+        <button id="btnOuvrirCoach" class="apres-seulement">▶ Ouvrir dans le coach</button>
+        <button id="btnNouvelleCapture" class="secondary apres-seulement">📷 Capturer une autre grille</button>
+      </div>
+    </div>
     <div id="grid"></div>
     <div id="pad"></div>
-    <div id="statutCase">Touchez une case, puis un chiffre.</div>
-    <div class="legend">
-      <span style="background:#fff6cc"></span> confiance moyenne
-      <span style="background:#ffe1b3"></span> confiance faible — à vérifier
-      <span style="background:#e3f3e1"></span> corrigée manuellement
-    </div>
-
-    <div style="margin-top:14px;">
-      <label for="noteJoueur" style="font-size:13px;color:#555;">Origine de la grille (facultatif) :</label>
-      <textarea id="noteJoueur" rows="2" placeholder="ex. Le Monde - 15/09/26 - niveau facile"></textarea>
-      <div id="compteurNote">0 caractère</div>
-    </div>
-
     <div id="zoneMessage"></div>
+    <div id="statutCase"></div>
 
-    <div style="margin-top:14px;">
-      <button id="btnValider">Valider la grille</button>
-      <button id="btnAbandonner" class="secondary">Abandonner cette grille</button>
+    <div style="margin-top:8px;">
+      <textarea id="noteJoueur" rows="1" placeholder="Origine de la grille (facultatif) — ex. Satanic N°110 niveau 10 page 48"></textarea>
+      <div id="compteurNote" style="display:none;">0 caractère</div>
     </div>
-    <div id="zoneApresValidation" style="display:none;margin-top:8px;">
-      <!-- Fix v2 (22/11, intégration coach) : id posé par btnValider juste après l'écriture en
-           base (voir plus bas) — permet d'ouvrir DIRECTEMENT cette grille dans le coach sans
-           repasser par la bibliothèque. -->
-      <button id="btnOuvrirCoach">Ouvrir dans le coach →</button>
-      <button id="btnNouvelleCapture" class="secondary">Capturer une autre grille</button>
+    <div class="legend">Confiance :
+      <span style="background:#fff6cc"></span>moyenne
+      <span style="background:#ffe1b3"></span>faible
+      <span style="background:#e3f3e1"></span>corrigée
+      <span style="background:#fff;box-shadow:inset 0 0 0 2px #c0392b"></span>doublon
     </div>
   </div>
 </div>
@@ -234,7 +265,7 @@ function reinitialiserCapture() {
   document.getElementById('compteurNote').textContent = '0 caractère';
   document.getElementById('compteurNote').className = '';
   document.getElementById('zoneMessage').innerHTML = '';
-  document.getElementById('zoneApresValidation').style.display = 'none';
+  document.getElementById('actions3').classList.remove('apres'); // Fix v23 : retour aux boutons « avant validation »
   document.getElementById('btnValider').disabled = false;
   document.getElementById('btnAbandonner').disabled = false;
   mettreAJourStatutCase();
@@ -625,7 +656,7 @@ function mettreAJourStatutCase() {
   document.querySelectorAll('.padkey').forEach(b => b.classList.remove('candidat'));
 
   if (!caseSelectionnee) {
-    statut.textContent = 'Touchez une case, puis un chiffre.';
+    statut.textContent = ''; // Fix v23 : invite retirée (hauteur gagnée) — la ligne garde sa hauteur pour ne pas faire sauter la mise en page
     return;
   }
   const { r, c } = caseSelectionnee;
@@ -736,9 +767,7 @@ document.getElementById('btnValider').addEventListener('click', async () => {
     // remis à null par reinitialiserCapture() (voir plus haut) à chaque nouvelle capture.
     idDerniereGrilleValidee = enregistrement.id;
     zoneMessage.innerHTML = `<div class="message succes">Grille enregistrée — difficulté estimée : ${difficulte}.</div>`;
-    document.getElementById('btnValider').disabled = true;
-    document.getElementById('btnAbandonner').disabled = true;
-    document.getElementById('zoneApresValidation').style.display = 'block';
+    document.getElementById('actions3').classList.add('apres'); // Fix v23 : Valider/Abandonner cèdent la place à Capturer une autre / Ouvrir dans le coach
   } catch (err) {
     zoneMessage.innerHTML = `<div class="message erreur">Erreur inattendue : ${err.message}</div>`;
   }
@@ -751,6 +780,16 @@ document.getElementById('btnNouvelleCapture').addEventListener('click', reinitia
 document.getElementById('btnOuvrirCoach').addEventListener('click', () => {
   if (!idDerniereGrilleValidee) return;
   location.href = 'coach.html?grille=' + encodeURIComponent(idDerniereGrilleValidee);
+});
+
+// Menu ☰ de l'en-tête (Fix v23) : ouvre/ferme, se referme au clic ailleurs.
+document.getElementById('btnMenu').addEventListener('click', (e) => {
+  e.stopPropagation();
+  document.getElementById('menuCapture').classList.toggle('ouvert');
+});
+document.addEventListener('click', (e) => {
+  const m = document.getElementById('menuCapture');
+  if (m.classList.contains('ouvert') && !m.contains(e.target)) m.classList.remove('ouvert');
 });
 
 // Fix v2 (22/11, PWA — voir le commentaire dans coach.html).

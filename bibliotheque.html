@@ -159,7 +159,13 @@ function lireModeTri() {
 }
 function ecrireModeTri(m) { try { localStorage.setItem('biblioTri', m); } catch (e) {} }
 
-async function rafraichirListe() {
+// Fix v23 (12/12, retour Roland — avec ~90 grilles il fallait beaucoup défiler pour retrouver la
+// grille en cours) : `recentrer` = true à l'ouverture de la page et au changement de filtre/tri →
+// la liste défile jusqu'à la grille active (★, la dernière ouverte dans le coach) et la centre à
+// l'écran. Pour les autres rechargements (modifier une note, supprimer, importer), on CONSERVE
+// la position de défilement — sinon la page sauterait à chaque action.
+async function rafraichirListe(recentrer = false) {
+  const yAvant = window.scrollY;
   const [toutes, parametres] = await Promise.all([listerGrilles(), obtenirParametres()]);
   const parEntree = [...toutes].sort((a, b) => (a.dateCapture || '').localeCompare(b.dateCapture || ''));
   const numeros = new Map(parEntree.map((g, i) => [g.id, i + 1]));
@@ -169,6 +175,13 @@ async function rafraichirListe() {
   else if (mode === 'entreeDesc') grilles = [...grilles].sort((a, b) => numeros.get(b.id) - numeros.get(a.id));
   else grilles = [...grilles].sort((a, b) => (b.derniereModification || '').localeCompare(a.derniereModification || ''));
   render(grilles, parametres.grilleActiveId, numeros);
+  if (recentrer) {
+    const active = document.querySelector('.carte.active');
+    if (active) active.scrollIntoView({ block: 'center' });
+    else window.scrollTo(0, 0);
+  } else {
+    window.scrollTo(0, yAvant);
+  }
 }
 
 function render(grilles, activeId, numeros) {
@@ -273,7 +286,7 @@ document.querySelectorAll('button.filtre').forEach(btn => {
     document.querySelectorAll('button.filtre').forEach(b => b.classList.remove('actif'));
     btn.classList.add('actif');
     filtreStatut = btn.dataset.statut;
-    rafraichirListe();
+    rafraichirListe(true);
   });
 });
 
@@ -396,8 +409,8 @@ document.getElementById('btnVider').addEventListener('click', async () => {
 // écrites par une version antérieure (historique d'annulation allégé, champ impression ajouté).
 // Silencieux en cas d'échec : la liste reste utilisable, la migration retentera au prochain accès.
 document.getElementById('selectTri').value = lireModeTri();
-document.getElementById('selectTri').addEventListener('change', (e) => { ecrireModeTri(e.target.value); rafraichirListe(); });
-compacterBase().catch(() => {}).then(() => rafraichirListe());
+document.getElementById('selectTri').addEventListener('change', (e) => { ecrireModeTri(e.target.value); rafraichirListe(true); });
+compacterBase().catch(() => {}).then(() => rafraichirListe(true));
 
 // Fix v2 (22/11, PWA — voir le commentaire dans coach.html).
 if ('serviceWorker' in navigator) {
