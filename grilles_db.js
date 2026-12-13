@@ -477,6 +477,12 @@ async function exporterBase() {
 // Renvoie un rapport : { ajoutees, misesAJour, ignoreesInvalides, ignoreesAnciennes }
 async function importerBase(texteJSON) {
   const contenu = JSON.parse(texteJSON);
+  // Fix v25 (13/12, retour Roland) : le fichier produit par « Exporter l'état (debug) » du coach
+  // (sudoku_debug_*.json : P, S, B, coachState…) n'a pas la forme d'une sauvegarde de la base
+  // (pas de tableau « grilles »). On le reconnaît et on en fait une grille de la bibliothèque.
+  if (contenu && !Array.isArray(contenu.grilles) && Array.isArray(contenu.P) && Array.isArray(contenu.B)) {
+    return importerEtatPartie(contenu);
+  }
   if (!contenu || !Array.isArray(contenu.grilles)) {
     throw new Error('Fichier invalide : structure inattendue (pas de "grilles").');
   }
@@ -520,6 +526,79 @@ async function importerBase(texteJSON) {
     }
   }
 
+  return rapport;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// IMPORT D'UN ÉTAT DE PARTIE (Fix v25, 13/12) — fichier « Exporter l'état (debug) » du coach.
+// Contenu : P (grille de départ), S (solution), B (plateau avec candidats), coachState, tsec,
+// hcnt, errCnt, imode, hypEverUsed, maxHypDepth… Il manque ce que l'export ne contient pas :
+// l'historique d'annulation (hist), la pile d'hypothèses (hyps) et les techniques employées
+// (techsUsed) — la partie reprise démarre donc avec un historique vide.
+// Reprise fidèle possible seulement si : la grille est cohérente, le plateau n'est ni terminé
+// ni en cours d'hypothèse (la pile hyps ne peut pas être reconstruite — des cases marquées
+// « hypothèse » sans pile feraient planter la logique du coach). Sinon : la grille de départ
+// est quand même ajoutée, à rejouer depuis zéro. Jamais d'écrasement : un nouvel id à chaque import.
+// ═══════════════════════════════════════════════════════════════════════════
+function _genererId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const o = crypto.getRandomValues(new Uint8Array(16));
+    o[6] = (o[6] & 0x0f) | 0x40; o[8] = (o[8] & 0x3f) | 0x80;
+    const h = [...o].map(x => x.toString(16).padStart(2, '0')).join('');
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
+    const r = Math.random() * 16 | 0; return (ch === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+}
+
+async function importerEtatPartie(etat) {
+  const rapport = { ajoutees: 0, misesAJour: 0, ignoreesInvalides: [], ignoreesAnciennes: 0, etatPartie: null };
+  const grille9x9 = (g) => Array.isArray(g) && g.length === 9 && g.every(l => Array.isArray(l) && l.length === 9 && l.every(v => Number.isInteger(v) && v >= 0 && v <= 9));
+  if (!grille9x9(etat.P)) throw new Error('État de partie invalide : la grille de départ (P) n\'est pas une grille 9×9.');
+  const valeursSources = etat.P.map(l => [...l]);
+  const controle = grilleEstCoherente(valeursSources);
+  if (!controle.ok) throw new Error('État de partie refusé : ' + controle.raison);
+
+  // Reprise fidèle ?
+  let raisonNonReprise = null;
+  const plateauOk = Array.isArray(etat.B) && etat.B.length === 9 && etat.B.every(l => Array.isArray(l) && l.length === 9 && l.every(c => c && typeof c === 'object' && c.cands));
+  if (!plateauOk) raisonNonReprise = 'plateau absent ou illisible';
+  else if (!grille9x9(etat.S)) raisonNonReprise = 'solution absente';
+  else if (!etat.coachState || typeof etat.coachState !== 'object') raisonNonReprise = 'état du coach absent';
+  else if ((etat.maxHypDepth || 0) > 0 || etat.B.some(l => l.some(c => c.hypDepth > 0))) raisonNonReprise = 'l\'export a été fait pendant une hypothèse (la pile d\'hypothèses n\'est pas dans le fichier)';
+  else if (etat.B.every(l => l.every(c => c.v !== 0))) raisonNonReprise = 'la grille était déjà terminée';
+
+  const maintenant = new Date().toISOString();
+  const quand = etat.ts ? new Date(etat.ts) : null;
+  const p = n => String(n).padStart(2, '0');
+  const quandTexte = quand && !isNaN(quand) ? ` du ${p(quand.getDate())}/${p(quand.getMonth() + 1)}/${quand.getFullYear()}` : '';
+  const reprise = raisonNonReprise === null;
+  const enregistrement = {
+    id: _genererId(),
+    dateCapture: maintenant,
+    derniereModification: maintenant,
+    note: 'État de partie importé' + quandTexte,
+    valeursSources,
+    confianceOCR: Array.from({ length: 9 }, () => Array(9).fill(null)),
+    difficulte: evaluerDifficulte(valeursSources),
+    statut: reprise ? 'enCours' : 'nonResolu',
+    etatCoach: reprise ? {
+      P: valeursSources.map(l => [...l]),
+      S: etat.S.map(l => [...l]),
+      B: JSON.parse(JSON.stringify(etat.B)),
+      hist: [], hyps: [],
+      coachState: JSON.parse(JSON.stringify(etat.coachState)),
+      tsec: etat.tsec || 0, hcnt: etat.hcnt || 0, errCnt: etat.errCnt || 0,
+      techsUsed: [], imode: etat.imode === 'note' ? 'note' : 'val',
+      hypEverUsed: !!etat.hypEverUsed,
+    } : null,
+    bilan: null,
+  };
+  await ajouterGrille(enregistrement);
+  rapport.ajoutees = 1;
+  rapport.etatPartie = { id: enregistrement.id, reprise, raison: raisonNonReprise };
   return rapport;
 }
 

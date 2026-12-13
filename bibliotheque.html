@@ -39,6 +39,20 @@
 
   .filtres{margin-bottom:10px;}
 
+  /* Barre fixe + menu ☰ (Fix v25) */
+  #barre{position:sticky;top:0;z-index:100;background:var(--fond);margin:-14px -14px 10px;padding:10px 14px 6px;border-bottom:1px solid #ddd;}
+  #barre .ligne{display:flex;align-items:center;justify-content:space-between;}
+  #barre h1{margin:0;}
+  #compteGrilles{font-size:12px;font-weight:400;color:var(--gris);}
+  #btnMenuBiblio{background:#fff;color:#222;border:1px solid #ccc;padding:5px 12px;font-size:18px;line-height:1;margin:0;}
+  #menuBiblio{display:none;position:absolute;top:100%;right:14px;min-width:260px;background:#fff;border:1px solid #bbb;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.18);overflow:hidden;}
+  #menuBiblio.ouvert{display:block;}
+  #menuBiblio a, #menuBiblio button{display:block;width:100%;text-align:left;padding:13px 14px;font-size:14px;color:#222;background:#fff;border:none;border-radius:0;border-bottom:1px solid #eee;text-decoration:none;margin:0;}
+  #menuBiblio > :last-child{border-bottom:none;}
+  #menuBiblio button.danger-txt{color:#b3443c;}
+  #menuBiblio a:active, #menuBiblio button:active{background:#eef4fa;}
+  #zoneMessageBase .message{margin:6px 0 2px;padding:8px 10px;}
+
   .carte{border:1px solid #ddd;border-radius:8px;padding:10px 12px;margin-bottom:8px;background:#fdfdfb;}
   .carte.active{border-color:var(--bleu);background:#eef4fa;}
   .carte .note{font-size:14px;font-weight:600;margin-bottom:2px;}
@@ -88,9 +102,26 @@
 </head>
 <body>
 
-<h1>Bibliothèque de grilles</h1>
-<p class="souligne">Grilles capturées et enregistrées sur cet appareil.</p>
-<div class="nav"><a href="coach.html">← Accueil du coach</a> &nbsp;·&nbsp; <a href="capture.html">+ Nouvelle capture</a></div>
+<!-- Fix v25 (13/12, retour Roland — uniformité avec le coach et la capture) : barre FIXE (reste
+     visible quand on fait défiler la liste) avec un menu ☰ : accueil, nouvelle capture,
+     sauvegarde, import, vidage de la base. Remplace le lien de navigation et le panneau « Gestion
+     de la base » qui se trouvait tout en bas de la page. Les messages (export, import…) s'affichent
+     dans la barre, donc toujours visibles eux aussi. -->
+<div id="barre">
+  <div class="ligne">
+    <h1>Bibliothèque <span id="compteGrilles"></span></h1>
+    <button type="button" id="btnMenuBiblio" aria-label="Menu">☰</button>
+  </div>
+  <div id="zoneMessageBase"></div>
+  <div id="menuBiblio">
+    <a href="coach.html">🏠 Accueil du coach</a>
+    <a href="capture.html">📷 Nouvelle capture</a>
+    <button type="button" id="btnExporter">💾 Sauvegarder (exporter)</button>
+    <button type="button" id="btnImporter">📥 Importer une sauvegarde ou un état de partie</button>
+    <button type="button" id="btnVider" class="danger-txt">🗑 Vider la base…</button>
+  </div>
+  <input type="file" id="fichierImport" accept="application/json,.json" style="display:none;">
+</div>
 
 <div class="panel">
   <div class="filtres">
@@ -107,17 +138,6 @@
     </select>
   </div>
   <div id="liste"></div>
-</div>
-
-<div class="panel">
-  <p style="font-size:13px;font-weight:600;margin:0 0 8px;">Gestion de la base</p>
-  <button type="button" id="btnExporter">Sauvegarder (exporter)</button>
-  <button type="button" id="btnImporter" class="secondary">Importer une sauvegarde</button>
-  <input type="file" id="fichierImport" accept="application/json,.json" style="display:none;">
-  <br>
-  <button type="button" id="btnVider" class="danger" style="margin-top:6px;">Vider la base (repartir de zéro)</button>
-  <small class="aide">« Vider » efface toutes les grilles de cet appareil — une sauvegarde est proposée automatiquement juste avant, systématiquement.</small>
-  <div id="zoneMessageBase"></div>
 </div>
 
 <!-- Fix v14 (23/11, retour Roland — voir le commentaire détaillé dans coach.html) : plus de
@@ -170,6 +190,7 @@ async function rafraichirListe(recentrer = false) {
   const parEntree = [...toutes].sort((a, b) => (a.dateCapture || '').localeCompare(b.dateCapture || ''));
   const numeros = new Map(parEntree.map((g, i) => [g.id, i + 1]));
   let grilles = filtreStatut ? toutes.filter(g => g.statut === filtreStatut) : toutes;
+  document.getElementById('compteGrilles').textContent = '(' + (filtreStatut ? grilles.length + ' / ' : '') + toutes.length + ')';
   const mode = lireModeTri();
   if (mode === 'entree') grilles = [...grilles].sort((a, b) => numeros.get(a.id) - numeros.get(b.id));
   else if (mode === 'entreeDesc') grilles = [...grilles].sort((a, b) => numeros.get(b.id) - numeros.get(a.id));
@@ -352,9 +373,25 @@ async function supprimerAvecConfirmation(id, note) {
 // Ces trois fonctions existaient déjà dans grilles_db.js ; c'est la première
 // fois qu'un écran leur donne un bouton.
 // ═══════════════════════════════════════════════════════════════════════
+// Fix v25 : le message s'affiche dans la barre fixe du haut (toujours visible) et disparaît seul
+// après quelques secondes (un message d'erreur reste un peu plus longtemps).
+let _minuteurMessage = null;
 function afficherMessageBase(type, texte) {
-  document.getElementById('zoneMessageBase').innerHTML = `<div class="message ${type}">${texte}</div>`;
+  const zone = document.getElementById('zoneMessageBase');
+  zone.innerHTML = `<div class="message ${type}">${texte}</div>`;
+  clearTimeout(_minuteurMessage);
+  _minuteurMessage = setTimeout(() => { zone.innerHTML = ''; }, type === 'erreur' ? 15000 : 8000);
 }
+
+// Menu ☰ de la barre (Fix v25) : s'ouvre/se ferme, se referme au clic ailleurs ou sur un choix.
+document.getElementById('btnMenuBiblio').addEventListener('click', (e) => {
+  e.stopPropagation();
+  document.getElementById('menuBiblio').classList.toggle('ouvert');
+});
+document.addEventListener('click', (e) => {
+  const m = document.getElementById('menuBiblio');
+  if (m.classList.contains('ouvert') && (!m.contains(e.target) || e.target.closest('button'))) m.classList.remove('ouvert');
+});
 
 document.getElementById('btnExporter').addEventListener('click', async () => {
   try {
@@ -376,9 +413,16 @@ document.getElementById('fichierImport').addEventListener('change', async (e) =>
   try {
     const texte = await fichier.text();
     const rapport = await importerBase(texte);
-    afficherMessageBase('info',
-      `Import terminé — ${rapport.ajoutees} ajoutée(s), ${rapport.misesAJour} mise(s) à jour, ` +
-      `${rapport.ignoreesAnciennes} déjà à jour, ${rapport.ignoreesInvalides.length} ignorée(s) car invalide(s).`);
+    if (rapport.etatPartie) {
+      // Fichier « Exporter l'état (debug) » du coach (Fix v25) — voir importerEtatPartie().
+      afficherMessageBase('info', rapport.etatPartie.reprise
+        ? 'État de partie importé : grille ajoutée à la bibliothèque, en cours — « Reprendre » la remet exactement où elle était (historique d\'annulation vide).'
+        : 'État de partie importé : grille ajoutée, à rejouer depuis le début (' + rapport.etatPartie.raison + ').');
+    } else {
+      afficherMessageBase('info',
+        `Import terminé — ${rapport.ajoutees} ajoutée(s), ${rapport.misesAJour} mise(s) à jour, ` +
+        `${rapport.ignoreesAnciennes} déjà à jour, ${rapport.ignoreesInvalides.length} ignorée(s) car invalide(s).`);
+    }
     await rafraichirListe();
   } catch (err) {
     afficherMessageBase('erreur', "Erreur d'import : " + err.message);
