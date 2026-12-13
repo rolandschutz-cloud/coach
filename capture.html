@@ -53,6 +53,16 @@
   #menuCapture a{display:block;padding:13px 14px;font-size:14px;color:#222;text-decoration:none;border-bottom:1px solid #eee;}
   #menuCapture a:last-child{border-bottom:none;}
   #screen-3 .panel{padding:10px;}
+  /* Fix v24 (13/12, retour Roland — ~1,5 cm inutilisés sous le cadre blanc sur iPhone 16 Pro) :
+     à l'étape 3, la page occupe toute la hauteur de l'écran et le cadre blanc s'étire jusqu'en
+     bas ; l'espace gagné est réparti entre les éléments (voir justify-content ci-dessous). */
+  body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;}
+  #screen-3.active{display:flex;flex-direction:column;flex:1;}
+  #screen-3 .panel{flex:1;margin-bottom:0;display:flex;flex-direction:column;}
+  #screen-3 #pad{width:100%;}
+  /* l'espace libre restant va au champ « Origine », qui s'agrandit (au moins 2 lignes) */
+  #noteBloc{flex:1;display:flex;flex-direction:column;min-height:56px;margin-top:8px;}
+  #noteBloc textarea{flex:1;min-height:52px;}
   #rangeeHaut{display:flex;gap:10px;align-items:stretch;margin:0 0 8px;}
   #actions3{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:8px;}
   #actions3 button{margin:0;width:100%;padding:11px 8px;font-size:14px;line-height:1.2;}
@@ -191,19 +201,21 @@
       </div>
     </div>
     <div id="grid"></div>
-    <div id="pad"></div>
-    <div id="zoneMessage"></div>
-    <div id="statutCase"></div>
-
-    <div style="margin-top:8px;">
-      <textarea id="noteJoueur" rows="1" placeholder="Origine de la grille (facultatif) — ex. Satanic N°110 niveau 10 page 48"></textarea>
-      <div id="compteurNote" style="display:none;">0 caractère</div>
-    </div>
+    <!-- Fix v24 (13/12, retour Roland) : la légende « Confiance » passe juste sous la grille. -->
     <div class="legend">Confiance :
       <span style="background:#fff6cc"></span>moyenne
       <span style="background:#ffe1b3"></span>faible
       <span style="background:#e3f3e1"></span>corrigée
       <span style="background:#fff;box-shadow:inset 0 0 0 2px #c0392b"></span>doublon
+    </div>
+    <div id="pad"></div>
+    <div id="zoneMessage"></div>
+    <div id="statutCase"></div>
+
+    <!-- Fix v24 : champ « Origine » remis sur 2 lignes (le texte d'exemple dépassait la taille d'une ligne). -->
+    <div id="noteBloc">
+      <textarea id="noteJoueur" rows="2" placeholder="Origine de la grille (facultatif) — ex. Satanic N°110 niveau 10 page 48"></textarea>
+      <div id="compteurNote" style="display:none;">0 caractère</div>
     </div>
   </div>
 </div>
