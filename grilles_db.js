@@ -117,8 +117,14 @@ function _normaliserEnregistrement(g) {
     if (g.statut === 'resolu') {
       e.hist = [];
       e.hyps = [];
-    } else if (Array.isArray(e.hist) && e.hist.length > HIST_MAX) {
-      e.hist = e.hist.slice(-HIST_MAX);
+    } else {
+      if (Array.isArray(e.hist) && e.hist.length > HIST_MAX) e.hist = e.hist.slice(-HIST_MAX);
+      // Les copies d'historique embarquées dans chaque hypothèse sont plafonnées de la même façon.
+      if (Array.isArray(e.hyps)) {
+        for (const h of e.hyps) {
+          if (h && Array.isArray(h.hsnap) && h.hsnap.length > HIST_MAX) h.hsnap = h.hsnap.slice(-HIST_MAX);
+        }
+      }
     }
   }
   return g;
@@ -563,11 +569,18 @@ async function importerEtatPartie(etat) {
 
   // Reprise fidèle ?
   let raisonNonReprise = null;
+  const plateauValide = (b) => Array.isArray(b) && b.length === 9 && b.every(l => Array.isArray(l) && l.length === 9 && l.every(c => c && typeof c === 'object' && c.cands));
+  const enHypothese = (etat.maxHypDepth || 0) > 0 || (Array.isArray(etat.B) && etat.B.some(l => Array.isArray(l) && l.some(c => c && c.hypDepth > 0)));
+  // Pile d'hypothèses exploitable (exports récents) : profondeurs 1..n consécutives, chacune avec
+  // son plateau de retour (bsnap) et son historique (hsnap).
+  const hypsValides = Array.isArray(etat.hyps) && etat.hyps.length > 0 &&
+    etat.hyps.every((h, i) => h && h.depth === i + 1 && Number.isInteger(h.r) && Number.isInteger(h.c) && Number.isInteger(h.d) && plateauValide(h.bsnap) && Array.isArray(h.hsnap)) &&
+    plateauValide(etat.B) && Math.max(0, ...etat.B.flat().map(c => c.hypDepth || 0)) <= etat.hyps.length;
   const plateauOk = Array.isArray(etat.B) && etat.B.length === 9 && etat.B.every(l => Array.isArray(l) && l.length === 9 && l.every(c => c && typeof c === 'object' && c.cands));
   if (!plateauOk) raisonNonReprise = 'plateau absent ou illisible';
   else if (!grille9x9(etat.S)) raisonNonReprise = 'solution absente';
   else if (!etat.coachState || typeof etat.coachState !== 'object') raisonNonReprise = 'état du coach absent';
-  else if ((etat.maxHypDepth || 0) > 0 || etat.B.some(l => l.some(c => c.hypDepth > 0))) raisonNonReprise = 'l\'export a été fait pendant une hypothèse (la pile d\'hypothèses n\'est pas dans le fichier)';
+  else if (enHypothese && !hypsValides) raisonNonReprise = 'l\'export a été fait pendant une hypothèse, avec un ancien format sans la pile d\'hypothèses (refaites l\'export avec la version actuelle)';
   else if (etat.B.every(l => l.every(c => c.v !== 0))) raisonNonReprise = 'la grille était déjà terminée';
 
   const maintenant = new Date().toISOString();
@@ -588,10 +601,11 @@ async function importerEtatPartie(etat) {
       P: valeursSources.map(l => [...l]),
       S: etat.S.map(l => [...l]),
       B: JSON.parse(JSON.stringify(etat.B)),
-      hist: [], hyps: [],
+      hist: Array.isArray(etat.hist) ? JSON.parse(JSON.stringify(etat.hist)) : [],
+      hyps: hypsValides ? JSON.parse(JSON.stringify(etat.hyps)) : [],
       coachState: JSON.parse(JSON.stringify(etat.coachState)),
       tsec: etat.tsec || 0, hcnt: etat.hcnt || 0, errCnt: etat.errCnt || 0,
-      techsUsed: [], imode: etat.imode === 'note' ? 'note' : 'val',
+      techsUsed: Array.isArray(etat.techsUsed) ? [...etat.techsUsed] : [], imode: etat.imode === 'note' ? 'note' : 'val',
       hypEverUsed: !!etat.hypEverUsed,
     } : null,
     bilan: null,

@@ -686,6 +686,7 @@ async function ouvrirDepuisBdd(id){
     document.getElementById('btn-hyp').classList.remove('hyp-active');
     majBoutonMode();
     setMsg(null);setPhaseLabel();showScreen('scr-game');
+    signalerHypothesesReprises(); // Fix v26 : pastilles d'hypothèse (voir resumeGame())
     if(won&&grille.bilan){
       showBilanDepuisBdd(grille.bilan,grille.difficulte||rateDifficulty(P));
     }else{
@@ -748,8 +749,14 @@ function exportState(){
   if(!B.length)return;
   const maxHyp=maxHypDepthUsed();
   const state={
-    exportVersion:'v46',
+    exportVersion:'v47',
     ts:new Date().toISOString(),
+    // Fix v26 : pile d'hypothèses, historique d'annulation (50 derniers coups) et techniques
+    // utilisées incluses, pour que l'import d'un état exporté PENDANT une hypothèse reprenne
+    // exactement la partie du joueur (pastilles H1…, retour arrière, UNDO).
+    hist:JSON.parse(JSON.stringify(hist.slice(-50))),
+    hyps:hyps.map(h=>({depth:h.depth,r:h.r,c:h.c,d:h.d,bsnap:cloneB(h.bsnap),hsnap:cloneH(h.hsnap).slice(-50)})),
+    techsUsed:[...techsUsed],
     P:P.map(r=>[...r]),
     S:S.map(r=>[...r]),
     B:B.map(r=>r.map(c=>({...c,cands:{...c.cands}}))),
@@ -835,6 +842,18 @@ function resumeGame(){
   document.getElementById('btn-hyp').classList.remove('hyp-active');
   majBoutonMode();
   setMsg(null);setPhaseLabel();showScreen('scr-game');
+  signalerHypothesesReprises();
+}
+// Fix v26 (14/12, retour Roland — grille reprise en cours d'hypothèse) : la pile hyps était bien
+// restaurée en mémoire, mais le bandeau (pastilles « ● H1 — L4C3=5 ») était vidé puis jamais
+// reconstruit : la grille gardait les couleurs d'hypothèse, sans aucune pastille pour revenir en
+// arrière (seul UNDO permettait de remonter). On reconstruit donc les pastilles et on le dit.
+function signalerHypothesesReprises(){
+  renderHyps();
+  if(hyps.length>0){
+    const h=hyps[hyps.length-1];
+    setMsg('<strong>Partie reprise en cours d\'hypothèse</strong> ('+hyps.length+' niveau'+(hyps.length>1?'x':'')+'). Touchez la pastille <strong>H'+hyps[0].depth+'</strong> dans le bandeau pour revenir avant l\'hypothèse.');
+  }
 }
 
 // ═══ SAISIE GRILLE ═══
