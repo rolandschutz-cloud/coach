@@ -194,6 +194,7 @@ table#grid td.hhl-elim{outline:2px solid var(--amber-m);outline-offset:-2px;}
 .cands span.lk-a{background:rgba(133,183,235,0.75);border-radius:50%;color:var(--blue)!important;font-weight:800;}
 .cands span.lk-b{background:rgba(151,196,89,0.75);border-radius:50%;color:var(--green)!important;font-weight:800;}
 /* Fix v27 : membre d'un groupe de la chaîne alternée groupée — carré arrondi au lieu d'un rond, pour distinguer un maillon « groupe » (plusieurs cases comptées pour un seul maillon) d'un candidat isolé. */
+table#grid td.hhl-als{outline:2px dashed #7F77DD;outline-offset:-2px;background:#EEEDFE;}
 .cands span.lk-g{border-radius:3px;box-shadow:0 0 0 1.5px currentColor;}
 table#grid td.hascands{font-size:0;padding:0;vertical-align:top;}
 .cands{display:grid;grid-template-columns:repeat(3,calc(var(--CS)/3));
@@ -1216,7 +1217,7 @@ function buildCands(cands){
   return h+'</div>';
 }
 function rHL(){
-  for(let r=0;r<9;r++)for(let c=0;c<9;c++)document.getElementById('c'+r+c)?.classList.remove('sel','peer','samev','hhl','hhl-a','hhl-b','hhl-elim');
+  for(let r=0;r<9;r++)for(let c=0;c<9;c++)document.getElementById('c'+r+c)?.classList.remove('sel','peer','samev','hhl','hhl-a','hhl-b','hhl-elim','hhl-als');
   // Fix v49-3 (retour Roland) : le repère "case à effacer" était auparavant posé sur la case
   // entière — il faut aussi nettoyer l'ancien repère posé sur UN candidat précis (voir plus
   // bas), sans quoi il resterait affiché sur une case qui n'est plus concernée après un
@@ -1261,6 +1262,7 @@ function rHL(){
     } else {
       (hint.tgt||[]).forEach(([tr,tc])=>document.getElementById('c'+tr+tc)?.classList.add('hhl'));
     }
+    (hint.alsCells||[]).forEach(([tr,tc])=>document.getElementById('c'+tr+tc)?.classList.add('hhl-als'));
     (hint.elimCells||[]).forEach(([tr,tc,td_])=>{
       const td=document.getElementById('c'+tr+tc);if(!td)return;
       td.classList.add('hhl-elim');
@@ -3085,6 +3087,81 @@ function findHiddenTriple(){
   }return null;
 }
 
+
+// Fix v28 (retour Roland 24/12, sudoku_debug_1798021413800.json — « paire cachée {3,4} en C6 »
+// découverte seulement par la chaîne alternée) : findHiddenPair/Triple/Quad ci-dessus comptent les
+// places d'un chiffre avec validCand() SEUL (vérité brute de la grille, qui ignore les notes), donc
+// un chiffre déjà éliminé AILLEURS dans l'unité par une autre technique (note effacée) y reste
+// compté comme possible : la paire cachée devient invisible dès que le joueur a progressé. La
+// version phase 2 (findHiddenPairPhase2) lève ce défaut pour les notes mais ajoute une garde
+// stricte validCand() qui a le même effet ici. Cette garde existe pour éviter l'étreinte fatale de
+// la Passe 1 (coachPhase2 redemandant de noter un candidat que la paire vient d'effacer) — or en
+// phase 3/4 coachPhase2() n'est plus jamais rappelé (voir askCoach()). On peut donc, À CE STADE,
+// compter les places avec couldHoldPos() (niveau 1, qui fait confiance à l'absence d'une note une
+// fois la Phase 2 terminée), à une condition d'anti-prescience : TOUTES les places retenues pour
+// chaque chiffre doivent être notées — sinon le motif ne repose pas sur ce que le joueur voit.
+// Couvre paire, triplet et quadruplet cachés d'un coup (mêmes étiquettes qu'avant).
+function findHiddenSubsetNoted(){
+  const notedAt=(r,c,d)=>B[r][c].cands[d]==='on'||B[r][c].cands[d]==='coach';
+  for(const u of buildUnits()){
+    const empties=u.cells.filter(([r,c])=>B[r][c].v===0);
+    if(empties.length<4)continue;
+    const pos={};
+    for(let d=1;d<=9;d++){
+      const p=empties.filter(([r,c])=>couldHoldPos(r,c,d));
+      if(p.length>=1&&p.length<=4&&p.every(([r,c])=>notedAt(r,c,d)))pos[d]=p;
+    }
+    const ds=Object.keys(pos).map(Number);
+    for(let k=2;k<=4;k++){
+      const combo=[];
+      const rec=(start)=>{
+        if(combo.length===k){
+          const keys=new Set();
+          combo.forEach(d=>pos[d].forEach(([r,c])=>keys.add(r*9+c)));
+          if(keys.size!==k||keys.size>=empties.length)return null;
+          const cells=[...keys].map(x=>[Math.floor(x/9),x%9]);
+          const notedElim=[];
+          for(const[r,c]of cells)for(let d=1;d<=9;d++){
+            if(combo.includes(d))continue;
+            if(B[r][c].cands[d]==='on'||B[r][c].cands[d]==='err')notedElim.push([r,c,d]);
+          }
+          const crossElim=[];
+          if(k===2){
+            const[ra,ca]=cells[0],[rb,cb]=cells[1];
+            for(const su of buildUnits()){
+              if(su.cells===u.cells||su.lbl===u.lbl)continue;
+              const sk=su.cells.map(([r,c])=>r*9+c);
+              if(!sk.includes(ra*9+ca)||!sk.includes(rb*9+cb))continue;
+              for(const[r,c]of su.cells){
+                if(B[r][c].v!==0||(r===ra&&c===ca)||(r===rb&&c===cb))continue;
+                for(const d of combo)if((B[r][c].cands[d]==='on'||B[r][c].cands[d]==='err')&&!crossElim.some(([er,ec,ed])=>er===r&&ec===c&&ed===d))crossElim.push([r,c,d]);
+              }
+            }
+          }
+          if(notedElim.length===0)return null;
+          const allElim=[...notedElim,...crossElim];
+          const nom=k===2?'paire':k===3?'triplet':'quadruplet';
+          const nomFem=k===2?'Une paire cachée':k===3?'Un triplet caché':'Un quadruplet caché';
+          return{technique:k===2?'paire_cachee':k===3?'triplet_cache':'quadruplet_cache',tgt:cells,elimCells:allElim,
+            m:{0:nomFem+' permet d\'effacer des candidats.',
+               1:nomFem+' est présent'+(k===2?'e':'')+' dans <strong>'+u.lbl+'</strong>.',2:null,
+               3:'Dans '+u.lbl+', {<strong>'+combo.join(',')+'</strong>} ne peuvent aller que dans '+cells.map(([r,c])=>cellLbl(r,c)).join(', ')+' (les autres cases de '+u.lbl+' ne les ont plus notés). Ces '+k+' cases ne peuvent donc contenir aucun autre chiffre — effacez : '+allElim.map(([r,c,d])=>cellLbl(r,c)+' ('+d+')').join(', ')+'.'}};
+        }
+        for(let i=start;i<ds.length;i++){
+          combo.push(ds[i]);
+          const res=rec(i+1);
+          combo.pop();
+          if(res)return res;
+        }
+        return null;
+      };
+      const found=rec(0);
+      if(found)return found;
+    }
+  }
+  return null;
+}
+
 function coachPhase2(){
   const ds=coachState.digitScan;
 
@@ -4895,72 +4972,128 @@ function findAICGroupee(){
       }
     }
   }
-  const n=nodes.length;
-  // Liens faibles
-  const weak=Array.from({length:n},()=>new Set());
-  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
-    const a=nodes[i],b=nodes[j];
-    let w=false;
-    if(a.d===b.d){
-      if(!a.cells.some(x=>b.cells.includes(x))&&a.cells.every(x=>b.cells.every(y=>sees(x,y))))w=true;
-    }else if(a.cells.length===1&&b.cells.length===1&&a.cells[0]===b.cells[0])w=true;
-    if(w){weak[i].add(j);weak[j].add(i);}
+  // Fix v29 (demande Roland 25/12) : ALS (presque ensembles verrouillés) comme maillons — si l'un des
+  // N+1 chiffres d'un ALS de N cases est absent, tous les autres y sont présents : lien fort entre
+  // deux chiffres quelconques de l'ALS (« x dans ses cases OU y dans ses cases »). Étape de REPLI :
+  // on cherche d'abord une chaîne sans ALS (comportement v27/v28 inchangé), puis seulement si
+  // rien n'est trouvé on ajoute ces liens. Anti-prescience : cases ET chiffres de l'ALS = notes.
+  const pk=(i,j)=>i<j?i+'-'+j:j+'-'+i;
+  const regularStrong=new Set(),alsVia=new Map();
+  nodes.forEach((nd,i)=>nd.strong.forEach(j=>regularStrong.add(pk(i,j))));
+  const popc=m=>{let c=0;while(m){m&=m-1;c++;}return c;};
+  function addAlsLinks(){
+    const seen=new Set();
+    for(const u of units){
+      const cells=u.cells.filter(k=>{const c=B[rowOf(k)][colOf(k)];return c.v===0&&Object.values(c.cands).some(v=>v==='on'||v==='coach');});
+      const cm=cells.map(k=>{let m=0;for(let d=1;d<=9;d++)if(isNoted(k,d))m|=1<<d;return m;});
+      for(let size=2;size<=5&&size<cells.length;size++){
+        const pick=[];
+        (function rec(start,mask){
+          if(pick.length===size){
+            if(popc(mask)!==size+1)return;
+            const cs=pick.map(x=>cells[x]).sort((a,b)=>a-b);
+            const key=cs.join('.');
+            if(seen.has(key))return;seen.add(key);
+            const dl=[];for(let d=1;d<=9;d++)if(mask>>d&1)dl.push(d);
+            const nid={};
+            for(const d of dl)nid[d]=getNode(cs.filter(k=>isNoted(k,d)),d);
+            for(let a=0;a<dl.length;a++)for(let b=a+1;b<dl.length;b++){
+              const i=nid[dl[a]],j=nid[dl[b]];
+              addStrong(i,j);
+              const kk=pk(i,j);
+              if(!regularStrong.has(kk)&&!alsVia.has(kk))alsVia.set(kk,{cells:cs,digits:dl});
+            }
+            return;
+          }
+          for(let x=start;x<cells.length;x++){
+            pick.push(x);rec(x+1,mask|cm[x]);pick.pop();
+            if(visitsAls++>200000)return;
+          }
+        })(0,0);
+      }
+    }
+  }
+  let visitsAls=0;
+  let weak=[];
+  function buildWeak(){
+    const n=nodes.length;
+    weak=Array.from({length:n},()=>new Set());
+    for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
+      const a=nodes[i],b=nodes[j];
+      let w=false;
+      if(a.d===b.d){
+        if(!a.cells.some(x=>b.cells.includes(x))&&a.cells.every(x=>b.cells.every(y=>sees(x,y))))w=true;
+      }else if(a.cells.length===1&&b.cells.length===1&&a.cells[0]===b.cells[0])w=true;
+      if(w){weak[i].add(j);weak[j].add(i);}
+    }
   }
   const label=nd=>nd.d+' en '+nd.cells.map(k=>cellLbl(rowOf(k),colOf(k))).join('/');
-  const dist=new Int16Array(n*2),par=new Int32Array(n*2);
-  let best=null,visits=0;
-  for(let A=0;A<n&&visits<VISIT_BUDGET;A++){
-    if(nodes[A].strong.length===0)continue;
-    dist.fill(-1);par.fill(-1);
-    const q=[];
-    for(const b of nodes[A].strong){dist[b*2+1]=2;par[b*2+1]=A*2+1;q.push(b*2+1);}
-    const ends=new Map();
-    for(let qi=0;qi<q.length;qi++){
-      visits++;
-      const st=q[qi],node=st>>1,kind=st&1,L=dist[st];
-      if(kind===1){
-        if(node!==A&&!ends.has(node))ends.set(node,L);
-        if(L+1<=MAX_NODES)for(const m of weak[node]){
-          if(m===A)continue;
-          const s2=m*2;if(dist[s2]<0){dist[s2]=L+1;par[s2]=st;q.push(s2);}
+  function search(){
+    const n=nodes.length;
+    const dist=new Int16Array(n*2),par=new Int32Array(n*2);
+    let best=null,visits=0;
+    for(let A=0;A<n&&visits<VISIT_BUDGET;A++){
+      if(nodes[A].strong.length===0)continue;
+      dist.fill(-1);par.fill(-1);
+      const q=[];
+      for(const b of nodes[A].strong){dist[b*2+1]=2;par[b*2+1]=A*2+1;q.push(b*2+1);}
+      const ends=new Map();
+      for(let qi=0;qi<q.length;qi++){
+        visits++;
+        const st=q[qi],node=st>>1,kind=st&1,L=dist[st];
+        if(kind===1){
+          if(node!==A&&!ends.has(node))ends.set(node,L);
+          if(L+1<=MAX_NODES)for(const m of weak[node]){
+            if(m===A)continue;
+            const s2=m*2;if(dist[s2]<0){dist[s2]=L+1;par[s2]=st;q.push(s2);}
+          }
+        }else if(L+1<=MAX_NODES){
+          for(const m of nodes[node].strong){const s2=m*2+1;if(dist[s2]<0){dist[s2]=L+1;par[s2]=st;q.push(s2);}}
         }
-      }else if(L+1<=MAX_NODES){
-        for(const m of nodes[node].strong){const s2=m*2+1;if(dist[s2]<0){dist[s2]=L+1;par[s2]=st;q.push(s2);}}
+      }
+      for(const[Bn,L]of ends){
+        if(best&&L>best.L)continue;
+        const elim=[];
+        for(const x of weak[A]){
+          if(!weak[Bn].has(x))continue;
+          const nx=nodes[x];if(nx.cells.length!==1)continue;
+          const k=nx.cells[0],cc=B[rowOf(k)][colOf(k)];
+          if(cc.v!==0||!(cc.cands[nx.d]==='on'||cc.cands[nx.d]==='err'))continue;
+          elim.push([rowOf(k),colOf(k),nx.d]);
+        }
+        if(elim.length===0)continue;
+        const path=[Bn];let cur=Bn*2+1,ok=true;
+        while(par[cur]>=0){
+          const p=par[cur]>>1;path.push(p);cur=par[cur];
+          if(path.length>MAX_NODES+1){ok=false;break;}
+          if(p===A)break;
+        }
+        path.reverse();
+        if(!ok||path[0]!==A||new Set(path).size!==path.length||path.length!==L)continue;
+        const groups=path.filter(i=>nodes[i].cells.length>1).length;
+        if(!best||L<best.L||(L===best.L&&groups<best.groups))best={L,groups,path,elim};
       }
     }
-    for(const[Bn,L]of ends){
-      if(best&&L>best.L)continue;
-      // nœuds simples en lien faible avec les deux bouts, notés
-      const elim=[];
-      for(const x of weak[A]){
-        if(!weak[Bn].has(x))continue;
-        const nx=nodes[x];if(nx.cells.length!==1)continue;
-        const k=nx.cells[0],cc=B[rowOf(k)][colOf(k)];
-        if(cc.v!==0||!(cc.cands[nx.d]==='on'||cc.cands[nx.d]==='err'))continue;
-        elim.push([rowOf(k),colOf(k),nx.d]);
-      }
-      if(elim.length===0)continue;
-      // reconstitution du chemin A … B
-      const path=[Bn];let cur=Bn*2+1,ok=true;
-      while(par[cur]>=0){
-        const p=par[cur]>>1;path.push(p);cur=par[cur];
-        if(path.length>MAX_NODES+1){ok=false;break;}
-        if(p===A)break;
-      }
-      path.reverse();
-      if(!ok||path[0]!==A||new Set(path).size!==path.length||path.length!==L)continue;
-      const groups=path.filter(i=>nodes[i].cells.length>1).length;
-      if(!best||L<best.L||(L===best.L&&groups<best.groups))best={L,groups,path,elim};
-    }
+    return best;
   }
+  buildWeak();
+  let best=search();
+  if(!best){addAlsLinks();buildWeak();best=search();}
   if(!best)return null;
   const{path,elim,groups}=best;
   const A=nodes[path[0]],Bn=nodes[path[path.length-1]];
+  // liens forts passant par un ALS (repli v29) : repérés par leur clé, numérotés dans l'ordre
+  const alsUsed=[];
   const chainStr=path.map((i,idx)=>{
     const t='<strong>'+label(nodes[i])+'</strong>';
     if(idx===path.length-1)return t;
-    return t+(idx%2===0?' = ':' – ');
+    if(idx%2===1)return t+' – ';
+    const kk=pk(i,path[idx+1]);
+    if(!regularStrong.has(kk)&&alsVia.has(kk)){alsUsed.push(alsVia.get(kk));return t+' =<sub>ALS '+alsUsed.length+'</sub> ';}
+    return t+' = ';
   }).join('');
+  const alsCells=[];
+  alsUsed.forEach(a=>a.cells.forEach(k=>{if(!alsCells.some(x=>x[0]===rowOf(k)&&x[1]===colOf(k)))alsCells.push([rowOf(k),colOf(k)]);}));
   const linkCells=[];
   path.forEach((i,idx)=>{
     const col=idx%2===0?'a':'b',nd=nodes[i];
@@ -4971,13 +5104,16 @@ function findAICGroupee(){
   const digitsElim=[...new Set(elim.map(e=>e[2]))];
   const elimStr=elim.map(([r,c,d])=>(digitsElim.length>1?d+' en ':'')+cellLbl(r,c)).join(', ');
   const digitTxt=digitsElim.length===1?'le <strong>'+digitsElim[0]+'</strong>':'ces candidats';
-  const technique=groups>0?'aic_groupee':'aic';
-  const nom=groups>0?'Chaîne alternée groupée':'Chaîne alternée';
-  const grpTxt=groups>0?' Un groupe (plusieurs cases d\'un même bloc et d\'une même ligne ou colonne) compte pour un seul maillon : il est vrai si l\'une de ses cases contient le chiffre.':'';
-  return{technique,digit:digitsElim[0],tgt,elimCells:elim,linkCells,
+  const realGroups=path.filter(i=>nodes[i].cells.length>1&&isGroupShape(nodes[i].cells)).length;
+  const alsNodes=path.filter(i=>nodes[i].cells.length>1&&!isGroupShape(nodes[i].cells)).length;
+  const technique=alsUsed.length>0?'aic_als':groups>0?'aic_groupee':'aic';
+  const nom=alsUsed.length>0?'Chaîne alternée avec ALS':groups>0?'Chaîne alternée groupée':'Chaîne alternée';
+  const alsTxt=alsUsed.length>0?' Un ALS est un groupe de N cases d\'une même unité qui ne contiennent que N+1 chiffres : si l\'un de ces chiffres est absent de l\'ALS, tous les autres y sont présents — lien fort entre deux chiffres de l\'ALS.'+(alsNodes>0?' Un maillon « chiffre en plusieurs cases » regroupe toutes les cases de l\'ALS qui contiennent ce chiffre : il est vrai si l\'une d\'elles le contient.':'')+' '+alsUsed.map((a,n)=>'<strong>ALS '+(n+1)+'</strong> : '+a.cells.map(k=>cellLbl(rowOf(k),colOf(k))).join(', ')+' {'+a.digits.join(',')+'}').join(' ; ')+'.':'';
+  const grpTxt=realGroups>0?' Un groupe (plusieurs cases d\'un même bloc et d\'une même ligne ou colonne) compte pour un seul maillon : il est vrai si l\'une de ses cases contient le chiffre.':'';
+  return{technique,digit:digitsElim[0],tgt,elimCells:elim,linkCells,alsCells,
     m:{0:'Une chaîne alternée est détectable.',
        1:'Une chaîne alternée est détectable pour '+digitTxt+'.',2:null,
-       3:nom+' ('+path.length+' maillons) : '+chainStr+'. « = » est un lien fort (l\'un des deux est forcément vrai), « – » un lien faible (les deux ne peuvent pas être vrais ensemble).'+grpTxt+' Si <strong>'+label(A)+'</strong> est faux, la chaîne se propage et <strong>'+label(Bn)+'</strong> est vrai : l\'un des deux bouts est donc toujours vrai. Tout candidat qui voit les deux bouts ne peut pas être vrai. Effacez '+digitTxt+' de : '+elimStr+'.'}};
+       3:nom+' ('+path.length+' maillons) : '+chainStr+'. « = » est un lien fort (l\'un des deux est forcément vrai), « – » un lien faible (les deux ne peuvent pas être vrais ensemble).'+grpTxt+alsTxt+' Si <strong>'+label(A)+'</strong> est faux, la chaîne se propage et <strong>'+label(Bn)+'</strong> est vrai : l\'un des deux bouts est donc toujours vrai. Tout candidat qui voit les deux bouts ne peut pas être vrai. Effacez '+digitTxt+' de : '+elimStr+'.'}};
 }
 
 // ═══ SIMPLE COLOURING (v49, Étape B) ═══ Généralise la chaîne courte (Étape A) à des
@@ -5161,13 +5297,13 @@ function askCoach(){
         phaseLabel='Phase 2 — Candidats';
       } else {
         coachState.phase='unit_analysis';
-        h=findCandUnique()||findSingleCache()||findNakedPair()||findHiddenPair()||findNakedTriple()||findHiddenTriple()||findNakedQuad()||findHiddenQuad()||findPointingPairs()||findInterBlocAligned()||findShortChain()||findXWing()||findFinnedXWing()||findSwordfish()||findFinnedSwordfish()||findFinnedJellyfish()||findUniqueRectangleType2()||findUniqueRectangleType3()||findBugPlusOne()||findEmptyRectangle()||findYWing()||findXYZWing()||findWXYZWing()||findVWXYZWing()||findWWing()||findXYChain()||findSimpleColouring()||findALSXZ()||findAICGroupee();
+        h=findCandUnique()||findSingleCache()||findNakedPair()||findHiddenPair()||findNakedTriple()||findHiddenTriple()||findNakedQuad()||findHiddenQuad()||findHiddenSubsetNoted()||findPointingPairs()||findInterBlocAligned()||findShortChain()||findXWing()||findFinnedXWing()||findSwordfish()||findFinnedSwordfish()||findFinnedJellyfish()||findUniqueRectangleType2()||findUniqueRectangleType3()||findBugPlusOne()||findEmptyRectangle()||findYWing()||findXYZWing()||findWXYZWing()||findVWXYZWing()||findWWing()||findXYChain()||findSimpleColouring()||findALSXZ()||findAICGroupee();
         phaseLabel='Phase 3 — Analyse logique';
         if(!h){coachState.phase='hypothesis';phaseLabel='Phase 4 — Hypothèses';}
       }
     } else {
       // Phase 3 ou Phase 4 — coachPhase2() ne sera plus jamais rappelé
-      h=findCandUnique()||findSingleCache()||findNakedPair()||findHiddenPair()||findNakedTriple()||findHiddenTriple()||findNakedQuad()||findHiddenQuad()||findPointingPairs()||findInterBlocAligned()||findShortChain()||findXWing()||findFinnedXWing()||findSwordfish()||findFinnedSwordfish()||findFinnedJellyfish()||findUniqueRectangleType2()||findUniqueRectangleType3()||findBugPlusOne()||findEmptyRectangle()||findYWing()||findXYZWing()||findWXYZWing()||findVWXYZWing()||findWWing()||findXYChain()||findSimpleColouring()||findALSXZ()||findAICGroupee();
+      h=findCandUnique()||findSingleCache()||findNakedPair()||findHiddenPair()||findNakedTriple()||findHiddenTriple()||findNakedQuad()||findHiddenQuad()||findHiddenSubsetNoted()||findPointingPairs()||findInterBlocAligned()||findShortChain()||findXWing()||findFinnedXWing()||findSwordfish()||findFinnedSwordfish()||findFinnedJellyfish()||findUniqueRectangleType2()||findUniqueRectangleType3()||findBugPlusOne()||findEmptyRectangle()||findYWing()||findXYZWing()||findWXYZWing()||findVWXYZWing()||findWWing()||findXYChain()||findSimpleColouring()||findALSXZ()||findAICGroupee();
       if(h){
         coachState.phase='unit_analysis';
         phaseLabel='Phase 3 — Analyse logique';
@@ -5236,8 +5372,8 @@ function reveal(lv){
       ?'<em>Couleur A en <strong style="color:var(--blue)">bleu</strong>, couleur B en <strong style="color:var(--green)">vert</strong>, case(s) à effacer repérée(s) par un <strong style="color:var(--amber)">● point ambré</strong>.</em>'
       :hint.technique==='xy_chain'
       ?'<em>Candidat partagé à chaque maillon colorié en <strong style="color:var(--blue)">bleu</strong> ou <strong style="color:var(--green)">vert</strong> en alternance, candidat à effacer repéré par un <strong style="color:var(--amber)">● point ambré</strong>.</em>'
-      :(hint.technique==='aic'||hint.technique==='aic_groupee')
-      ?'<em>Maillons de la chaîne coloriés en <strong style="color:var(--blue)">bleu</strong> ou <strong style="color:var(--green)">vert</strong> en alternance (les deux bouts ont des couleurs opposées : l\'un des deux est forcément vrai)'+(hint.technique==='aic_groupee'?', un <strong>carré</strong> marque un candidat appartenant à un groupe (un seul maillon)':'')+', candidat à effacer repéré par un <strong style="color:var(--amber)">● point ambré</strong>.</em>'
+      :(hint.technique==='aic'||hint.technique==='aic_groupee'||hint.technique==='aic_als')
+      ?'<em>Maillons de la chaîne coloriés en <strong style="color:var(--blue)">bleu</strong> ou <strong style="color:var(--green)">vert</strong> en alternance (les deux bouts ont des couleurs opposées : l\'un des deux est forcément vrai)'+(hint.technique==='aic_groupee'||hint.technique==='aic_als'?', un <strong>carré</strong> marque un candidat appartenant à un groupe de plusieurs cases (un seul maillon)':'')+(hint.technique==='aic_als'?', cases de l\'ALS entourées en <strong style="color:#534AB7">pointillés violets</strong>':'')+', candidat à effacer repéré par un <strong style="color:var(--amber)">● point ambré</strong>.</em>'
       :(hint.technique==='als_xz'||hint.technique==='als_chain')
       // Fix v56 (retour Roland) : le chiffre restrictif de chaque maillon est désormais
       // colorié directement sur le candidat (comme la chaîne XY), en plus du surlignage
@@ -5258,7 +5394,7 @@ function reveal(lv){
 }
 function enableRevBtns(){['rw','rs','re'].forEach(id=>document.getElementById(id).disabled=false);}
 function clearRevBtns(){document.querySelectorAll('.rbtn').forEach(b=>{b.classList.remove('active');b.disabled=true;});}
-function clearHint(){hint=null;hlevel=0;clearRevBtns();document.querySelectorAll('.hhl,.hhl-a,.hhl-b,.hhl-elim').forEach(el=>el.classList.remove('hhl','hhl-a','hhl-b','hhl-elim'));document.querySelectorAll('.cands span.dig-elim').forEach(el=>el.classList.remove('dig-elim'));document.querySelectorAll('.cands span.lk-a,.cands span.lk-b').forEach(el=>el.classList.remove('lk-a','lk-b','lk-g'));setMsg(null);rHL();}
+function clearHint(){hint=null;hlevel=0;clearRevBtns();document.querySelectorAll('.hhl,.hhl-a,.hhl-b,.hhl-elim,.hhl-als').forEach(el=>el.classList.remove('hhl','hhl-a','hhl-b','hhl-elim','hhl-als'));document.querySelectorAll('.cands span.dig-elim').forEach(el=>el.classList.remove('dig-elim'));document.querySelectorAll('.cands span.lk-a,.cands span.lk-b').forEach(el=>el.classList.remove('lk-a','lk-b','lk-g'));setMsg(null);rHL();}
 function setMsg(html){const el=document.getElementById('coach-msg');if(!html){el.className='idle';el.textContent='Jouez librement — appuyez sur Coach si vous êtes bloqué.';return;}el.className='';el.innerHTML=html;}
 
 // ═══ HYPOTHÈSES ═══
@@ -5336,7 +5472,7 @@ function rollback(depth){
 const FELS=['Bien joué !','Parfait !','Exact !','Bravo !','Super !'];
 function getRand(){return FELS[Math.floor(Math.random()*FELS.length)];}
 function showToast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1400);}
-const TECH_LABELS={cand_unique:'Candidat unique',single_cache:'Single caché',paire_nue:'Paire nue',paire_cachee:'Paire cachée',triplet_nu:'Triplet nu',elimination_croisee:'Élimination croisée',paire_interblocs:'Paire inter-blocs',paire_pointante:'Paire pointante',skyscraper:'Skyscraper',two_string_kite:'Two-String Kite',crane:'Crane',chaine_courte:'Chaîne courte',x_wing:'X-Wing',x_wing_finne:'X-Wing finné',swordfish:'Swordfish',swordfish_finne:'Swordfish finné',jellyfish_finne:'Jellyfish finné',ur_type2:'Rectangle Unique T2',ur_type3:'Rectangle Unique T3',bug_plus1:'BUG+1',empty_rectangle:'Rectangle Vide',als_xz:'ALS-XZ',als_chain:'Chaîne ALS',y_wing:'Y-Wing',triplet_cache:'Triplet caché',quadruplet_nu:'Quadruplet nu',quadruplet_cache:'Quadruplet caché',wxyz_wing:'WXYZ-Wing',vwxyz_wing:'VWXYZ-Wing',xyz_wing:'XYZ-Wing',simple_colouring:'Coloriage simple',w_wing:'W-Wing',xy_chain:'Chaîne XY',aic:'Chaîne alternée',aic_groupee:'Chaîne alternée groupée'};
+const TECH_LABELS={cand_unique:'Candidat unique',single_cache:'Single caché',paire_nue:'Paire nue',paire_cachee:'Paire cachée',triplet_nu:'Triplet nu',elimination_croisee:'Élimination croisée',paire_interblocs:'Paire inter-blocs',paire_pointante:'Paire pointante',skyscraper:'Skyscraper',two_string_kite:'Two-String Kite',crane:'Crane',chaine_courte:'Chaîne courte',x_wing:'X-Wing',x_wing_finne:'X-Wing finné',swordfish:'Swordfish',swordfish_finne:'Swordfish finné',jellyfish_finne:'Jellyfish finné',ur_type2:'Rectangle Unique T2',ur_type3:'Rectangle Unique T3',bug_plus1:'BUG+1',empty_rectangle:'Rectangle Vide',als_xz:'ALS-XZ',als_chain:'Chaîne ALS',y_wing:'Y-Wing',triplet_cache:'Triplet caché',quadruplet_nu:'Quadruplet nu',quadruplet_cache:'Quadruplet caché',wxyz_wing:'WXYZ-Wing',vwxyz_wing:'VWXYZ-Wing',xyz_wing:'XYZ-Wing',simple_colouring:'Coloriage simple',w_wing:'W-Wing',xy_chain:'Chaîne XY',aic:'Chaîne alternée',aic_groupee:'Chaîne alternée groupée',aic_als:'Chaîne alternée avec ALS'};
 
 function checkWin(){
   // Fix v39 (anomalie v38-6) : comparer case par case à S (la solution retenue à la création
